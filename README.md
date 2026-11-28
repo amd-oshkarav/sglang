@@ -1,13 +1,13 @@
-# collector_261128_qwen_3.8_mono_all_p7lat
+# collector_261128_qwen_3.8_mono_all_p7lat2
 
-The image of [`collector_261128_qwen_3.8_mono_all`](https://github.com/amd-oshkarav/sglang/tree/collector_261128_qwen_3.8_mono_all) plus two plugin commits for the latency of the wide launches (32 rows): `route` of the wide MoE takes one round trip, not two, and the loads of a GDN recurrence unit take one round trip, not three. No SGLang change.
+The image of [`collector_261128_qwen_3.8_mono_all_p7lat`](https://github.com/amd-oshkarav/sglang/tree/collector_261128_qwen_3.8_mono_all_p7lat) plus four plugin commits for the latency of the streamed GEMM of the wide launches (17 to 32 rows). No SGLang change.
 
 | Item | Value |
 | --- | --- |
-| Image | `amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat@sha256:05d034c2001dfee4cf6cff8dc2c160047a3a06f064822b893210237570e43787` |
+| Image | `amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat2` (the digest follows the push) |
 | Base image | `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127@sha256:235b2a4f83ac071b081324bb338dc87210263f997448666ad489141c3594d777` |
-| Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt) |
-| Runs | ITT YAMLs [`weekend_1128/allfse/` and `weekend_1128/allnofse/`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/tree/olga/qwen38/spec_decode_mi355/mono_plugin/weekend_1128), arm `r`. The MLflow parent runs are in `weekend_1128/PLAN.md` (sections 6.3.3 and 6.3.4). |
+| Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt) (the freeze of the base image until the push) |
+| Runs | ITT YAMLs [`weekend_1128/allfse/` and `weekend_1128/allnofse/`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/tree/olga/qwen38/spec_decode_mi355/mono_plugin/weekend_1128), arm `l`. The MLflow parent runs are in `weekend_1128/PLAN.md` (section 6.3.4). |
 
 ## Versions
 
@@ -16,20 +16,32 @@ The image of [`collector_261128_qwen_3.8_mono_all`](https://github.com/amd-oshka
 | SGLang | `102a17d4df` (2026-11-27) | base image | none |
 | AITER | `581579ab51` (2026-11-27) | base image | none |
 | FlyDSL | 0.4.2 | base image | none |
-| sgl-amd-mono | `17ba77f870a3dc36d4f4933fd4ddd8b067af7797` | [omirosh/sgl-amd-mono](https://github.com/omirosh/sgl-amd-mono/tree/q38v3/26-p7lat), branch `q38v3/26-p7lat` | `e65acb9` (the image of `..._mono_all`) plus 2 commits, section "sgl-amd-mono" |
+| sgl-amd-mono | `5eb375e1938d1d66ae292da0915788f39d746c86` | [omirosh/sgl-amd-mono](https://github.com/omirosh/sgl-amd-mono/tree/q38v3/27-p7lat2), branch `q38v3/27-p7lat2` | `17ba77f` (the image of `..._mono_all_p7lat`) plus 4 commits, section "sgl-amd-mono" |
 | torch | 2.11.0+rocm10.0.0 | base image | none |
 | Triton | 3.8.0+git669b31ac.rocm10.0.0 | base image | none |
 | ROCm | 10.0.0 | base image | none |
 
 ## sgl-amd-mono
 
-The branch is `e65acb9` (`q38v3/19-all`, the plugin of `collector_261128_qwen_3.8_mono_all`) with `git cherry-pick` of two commits. The patch ids are the same as the source commits.
+The branch is `17ba77f` (`q38v3/26-p7lat`, the plugin of `collector_261128_qwen_3.8_mono_all_p7lat`) with the commits below. The source commits are on `q38v3/25-recur`. That branch also has the chunk rotation `639ef89`, which made the in-projection slower, so this branch does not have it. Thus `9a331e8` and `5eb375e` do not have the patch ids of their source commits: they have no rotation term in the chunk order.
 
 | Commit | PR | Source | What it does |
 | --- | --- | --- | --- |
-| up to `e65acb9` | see the README of [`collector_261128_qwen_3.8_mono_all`](https://github.com/amd-oshkarav/sglang/tree/collector_261128_qwen_3.8_mono_all) | `q38v3/19-all` | the stack, item 1, K1v, Hadamard-32 in the split and wide launches, no-FSE |
-| `9859ed9` | none yet | `de712de` on `q38v3/23-route1` | `route` of the wide MoE: lane `s` loads the shared gate of router split `s` with the expert loads, and a wave sum adds them. Before, the compiler moved the per-split loads into the `lane == 0` branch, after the top-k: a second round trip in each 32-row launch |
-| `17ba77f` | none yet | `662dc68` on `q38v3/25-recur` | the GDN recurrence of the wide and split launches: the state slots, `a_log` and `dt_bias` load with the gate partials, and the first unit's state loads inside the grid barrier before the recurrence. Before, a `readfirstlane` on the slot and the loads in the gate branch made three round trips a unit |
+| up to `17ba77f` | see the README of [`collector_261128_qwen_3.8_mono_all_p7lat`](https://github.com/amd-oshkarav/sglang/tree/collector_261128_qwen_3.8_mono_all_p7lat) | `q38v3/26-p7lat` | the stack, item 1, K1v, Hadamard-32, no-FSE, the route and recurrence fixes |
+| `dbbce61` | none yet | `6ef29ef` | `mma_tiles` puts a `sched_barrier` after the LDS reads of the first two token tiles, so the 8 `ds_read_b128` of a chunk issue ahead of its MFMAs |
+| `39a6596` | none yet | `4a527f6` | `mma_tiles` takes the weight operands as a function and converts them after the LDS reads are issued |
+| `9a331e8` | none yet | `f277d93` | the native MXFP4 MFMA `v_mfma_scale_f32_16x16x128_f8f6f4` in the streamed GEMM: 2 MFMAs a chunk in place of 8, and no FP4 converts |
+| `5eb375e` | none yet | `9cfc2fa` | the first weights of the out GEMM (after `gdn_recur` and `core_quant`) and of the router (after the combine) load inside the grid barrier before them (`tiled.issue_streamed`) |
+
+The kernel tests of the source commits on the 20261127 nightly (8 ranks, traced launches at 32 rows, FSE on, in us):
+
+| Test | Plugin | `gdn` | `gdn_back` | `attn` |
+| --- | --- | --- | --- | --- |
+| `1128g` | `662dc68` (the plugin of `..._p7lat`, with the test stamps) | 228.2 | | |
+| `1128m2` | `4a527f6` | 226.7 | 198.6 | 190.0 |
+| `1128m4` | `f277d93` (with the rotation) | 223.6 | 194.7 | 191.7 |
+| `1128m5` | `9cfc2fa` (with the rotation) | 221.5 | 192.6 | 192.0 |
+| `1128m6` | `33b0992` (`9cfc2fa` without the rotation: the tree of this branch with the test stamps) | to come | | |
 
 ## Server
 
@@ -42,12 +54,12 @@ The branch is `e65acb9` (`q38v3/19-all`, the plugin of `collector_261128_qwen_3.
 ## Build again
 
 ```bash
-git clone --depth 1 --branch collector_261128_qwen_3.8_mono_all_p7lat https://github.com/amd-oshkarav/sglang.git && cd sglang
-docker build --network=host -t amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat collector/
+git clone --depth 1 --branch collector_261128_qwen_3.8_mono_all_p7lat2 https://github.com/amd-oshkarav/sglang.git && cd sglang
+docker build --network=host -t amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat2 collector/
 ```
 
 ## Warnings
 
 - [sglang#46059](https://github.com/sgl-project/sglang/pull/46059) (rotated GDN projections) is not in this image. The Hadamard-32 path runs only in the kernel tests.
 - K1v runs only in verify steps of 1 to 8 rows: 1 and 2 requests with 4 draft tokens.
-- The route change acts only in the wide launches (steps of 32 rows: no-MTP decode at 32 requests, NEXTN verify at 8 requests). The recurrence change also acts in the split launch (decode at 9 to 16 rows). The other widths run the code of `..._mono_all`.
+- The native MXFP4 MFMA and the first weights in the barrier act only in the streamed GEMM of the wide launches (steps of 17 to 32 rows: no-MTP decode at 32 requests, NEXTN verify at 8 requests). The two LDS commits also act in the resident GEMM of the split launch (decode at 9 to 16 rows). Steps of 1 to 8 rows run the code of `..._mono_all_p7lat`.
