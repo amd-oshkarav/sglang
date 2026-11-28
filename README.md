@@ -4,7 +4,7 @@ The image of [`collector_261128_qwen_3.8_mono_all`](https://github.com/amd-oshka
 
 | Item | Value |
 | --- | --- |
-| Image | `amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat@sha256:DIGEST` |
+| Image | `amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat@sha256:05d034c2001dfee4cf6cff8dc2c160047a3a06f064822b893210237570e43787` |
 | Base image | `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127@sha256:235b2a4f83ac071b081324bb338dc87210263f997448666ad489141c3594d777` |
 | Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt) |
 | Runs | ITT YAMLs [`weekend_1128/allfse/` and `weekend_1128/allnofse/`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/tree/olga/qwen38/spec_decode_mi355/mono_plugin/weekend_1128), arm `r`. The MLflow parent runs are in `weekend_1128/PLAN.md` (sections 6.3.3 and 6.3.4). |
