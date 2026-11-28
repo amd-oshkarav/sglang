@@ -4,9 +4,9 @@ The image of [`collector_261128_qwen_3.8_mono_all_p7lat`](https://github.com/amd
 
 | Item | Value |
 | --- | --- |
-| Image | `amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat2` (the digest follows the push) |
+| Image | `amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat2@sha256:ff74912d47a96f64cd3ae738c58ddbe8b528db00cb1cd97092b4533c52393805` (built from `d77cca36e9`, pushed 2026-11-28 19:36 UTC) |
 | Base image | `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127@sha256:235b2a4f83ac071b081324bb338dc87210263f997448666ad489141c3594d777` |
-| Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt) (the freeze of the base image until the push) |
+| Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt) (the freeze of the pushed image) |
 | Runs | ITT YAMLs [`weekend_1128/allfse/` and `weekend_1128/allnofse/`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/tree/olga/qwen38/spec_decode_mi355/mono_plugin/weekend_1128), arm `l`. The MLflow parent runs are in `weekend_1128/PLAN.md` (section 6.3.4). |
 
 ## Versions
@@ -41,7 +41,9 @@ The kernel tests of the source commits on the 20261127 nightly (8 ranks, traced 
 | `1128m2` | `4a527f6` | 226.7 | 198.6 | 190.0 |
 | `1128m4` | `f277d93` (with the rotation) | 223.6 | 194.7 | 191.7 |
 | `1128m5` | `9cfc2fa` (with the rotation) | 221.5 | 192.6 | 192.0 |
-| `1128m6` | `33b0992` (`9cfc2fa` without the rotation: the tree of this branch with the test stamps) | to come | | |
+| `1128m6` | `33b0992` (`9cfc2fa` without the rotation: the tree of this branch with the test stamps) | 222.2 | 192.3 | 191.6 |
+
+With FSE off, `1128m6` gives 220.9, 194.8 and 196.1 us. The two tests of `1128m6` (`test_wide32_trace`, `test_wide32`) pass. `1128m6` and `1128m5` are the same within 1 us: the rotation has no effect on top of the native MFMA.
 
 ## Server
 
