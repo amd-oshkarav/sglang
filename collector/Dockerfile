@@ -1,20 +1,17 @@
-# collector_261128_qwen_3.8_mono_all_p7lat2: collector_261128_qwen_3.8_mono_all_p7lat plus three latency changes of
-# the streamed GEMM of the wide launches (17 to 32 rows): the LDS operand reads of a chunk ahead of its MFMAs, the
-# native MXFP4 MFMA, and the first weights of the out GEMM and the router inside the grid barrier before them.
-# The plugin at PLUGIN_SHA of omirosh/sgl-amd-mono: q38v3/27-p7lat2, the plugin commit 17ba77f of
-# collector_261128_qwen_3.8_mono_all_p7lat plus four commits (6ef29ef, 4a527f6, f277d93 and 9cfc2fa of
-# q38v3/25-recur, without the chunk rotation 639ef89).
-# 17ba77f is e65acb9 (q38v3/19-all, the image collector_261128_qwen_3.8_mono_all) plus the route fix de712de and
-# the recurrence fix 662dc68. SGLANG_AMD_MONO_K1V=0 turns K1v off.
+# collector_261128_qwen_3.8_mono_all_k1v16: collector_261128_qwen_3.8_mono_all_p7lat2 plus K1v in the 16-row NEXTN
+# verify steps: each GDN layer runs the 8-row K1v launch twice, on rows 0 to 7 and 8 to 15 (two requests each).
+# The plugin at PLUGIN_SHA of omirosh/sgl-amd-mono: q38v3/32-p7k1v16, the plugin commit 5eb375e of
+# collector_261128_qwen_3.8_mono_all_p7lat2 plus b75b1c3 (the cherry-pick of a6c15a4 of q38v3/31-k1v16, on the
+# K1v branch q38v3/16-k1v). SGLANG_AMD_MONO_K1V=0 turns K1v off at 4, 8 and 16 rows.
 # No SGLang change and no AITER change: the build checks the SGLang and AITER commits of the base.
-# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_p7lat2 collector/
+# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261128_qwen_3.8_mono_all_k1v16 collector/
 ARG BASE_IMAGE=rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127@sha256:235b2a4f83ac071b081324bb338dc87210263f997448666ad489141c3594d777
 FROM ${BASE_IMAGE}
 ARG BASE_IMAGE
 ARG SGLANG_REV=102a17d4df19be4941d9e5ebb73418b00a22e347
 ARG AITER_REV=581579ab51ca26ddd4a08a6aa6aa983a78aaf276
 ARG PLUGIN_REPO=https://github.com/omirosh/sgl-amd-mono.git
-ARG PLUGIN_SHA=5eb375e1938d1d66ae292da0915788f39d746c86
+ARG PLUGIN_SHA=b75b1c398e94469f40b05feac48d6914ff6dfabc
 LABEL ai.amd.base_image="${BASE_IMAGE}" ai.amd.sglang="${SGLANG_REV}" ai.amd.aiter="${AITER_REV}" \
       ai.amd.sgl_amd_mono="${PLUGIN_REPO}@${PLUGIN_SHA}"
 
@@ -41,6 +38,7 @@ RUN set -eux; \
     grep -q '    def _multiply_f4(self, buf, loaded, acc):' sgl_amd_mono/qwen38_a95b_mxfp4/gfx950/wide/stages/tiled.py; \
     grep -q 'router = first_weights(rw, moe.router_plan(shape.fse))' sgl_amd_mono/qwen38_a95b_mxfp4/gfx950/wide/layer.py; \
     if grep -q 'rot = rows\[0\]' sgl_amd_mono/qwen38_a95b_mxfp4/gfx950/wide/stages/tiled.py; then exit 1; fi; \
+    grep -q 'layer=i + part \* (gdn.TAG_SLOTS // 2),' sgl_amd_mono/qwen38_a95b_mxfp4/spec.py; \
     mkdir -p /etc/sglang-build; \
     { \
       echo "base_image=${BASE_IMAGE}"; \
