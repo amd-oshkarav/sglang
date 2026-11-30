@@ -64,4 +64,4 @@ docker build --network=host -t amdsiloai/sglang-private:collector_261127_qwen_3.
 ## Warnings
 
 - `AITER_FLYDSL_STAGE2_FP8=1` wins over `AITER_MXFP4_INTERMEDIATE=1`. Set `AITER_FLYDSL_STAGE2_FP8=0` for the MXFP4 arm.
-- An MTP run on this image must set `--speculative-draft-model-path`, because [sglang#39069](https://github.com/sgl-project/sglang/pull/39069) is not ported.
+- An MTP run on this image does not need `--speculative-draft-model-path`. With no draft path, the NEXTN draft worker loads the model path. [sglang#39069](https://github.com/sgl-project/sglang/pull/39069) is not ported.
