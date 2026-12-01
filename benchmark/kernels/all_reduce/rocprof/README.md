@@ -1,0 +1,34 @@
+# All-reduce kernel times from rocprofv3
+
+A pilot. One backend at one size is run under `rocprofv3 --kernel-trace`, and the kernel times are read from the trace, so there are no CUDA events, no launch gaps and no spin kernels in the measurement.
+
+| file | what it does |
+|---|---|
+| `rocprof_worker.py` | One process per GPU. Calls one backend at one size in a loop. `--list` prints the backends. If the backend declines the size, no rank loops, `declined.txt` is written and the exit code is 3. |
+| `run_rocprof.sh` | `rocprofv3 ... -- torchrun rocprof_worker.py`, then the summary. Writes CSV for the summary and pftrace for Perfetto. |
+| `summarize_rocprof.py` | Reads the per-rank `*kernel_trace.csv`. For each call it takes the slowest rank, and reports the median over the calls. `--list-kernels` shows what ran. |
+
+```bash
+python3 rocprof_worker.py --list
+./run_rocprof.sh sglang_custom 65536 200          # 8 GPUs, 200 timed calls
+NPROC=4 KERNEL_REGEX='cross_device_reduce' ./run_rocprof.sh aiter_custom 1048576
+python3 summarize_rocprof.py rocprof_out/sglang_custom_65536 --list-kernels
+```
+
+Open the `*.pftrace` files under the output directory in <https://ui.perfetto.dev>.
+
+## What the summary reports, per timed call, as a median
+
+- `slowest_us`: the longest kernel time of any rank. An early rank waits for the others inside its kernel, so this includes the wait.
+- `last_start_to_end_us`: from the last rank's start to the last rank's end, so without the wait.
+- `start_spread_us`: how far apart the ranks started the kernel.
+
+## Not verified yet
+
+- That `rocprofv3` follows the `torchrun` workers and writes one CSV per process, and that `--output-format csv pftrace` is accepted together.
+- The CSV column names. The reader looks for `Kernel_Name`, `Start_Timestamp` and `End_Timestamp` and says what it found if they differ.
+- That kernel timestamps of different processes are on one clock.
+- The kernel names. The default pattern is `reduce` (`nccl` for `pynccl`). Use `--list-kernels` and `--kernel-regex` when a backend's kernels do not match, or when it launches several kernels per call.
+- The communicator constructors on this branch, and AITER's, were read but not run.
+
+Only eager calls are covered. Context kernels before the all-reduce are the next step.
