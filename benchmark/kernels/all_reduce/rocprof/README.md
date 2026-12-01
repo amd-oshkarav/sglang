@@ -11,6 +11,7 @@ A pilot. One backend at one size is run under `rocprofv3 --kernel-trace`, and th
 ```bash
 python3 rocprof_worker.py --list
 ./run_rocprof.sh sglang_custom 65536 200          # 8 GPUs, 200 timed calls
+GRAPH=1 INGRAPH_CALLS=10 ./run_rocprof.sh sglang_custom 65536 50   # 50 replays of 10 captured calls
 NPROC=4 KERNEL_REGEX='cross_device_reduce' ./run_rocprof.sh aiter_custom 1048576
 python3 summarize_rocprof.py rocprof_out/sglang_custom_65536 --list-kernels
 ```
@@ -31,4 +32,10 @@ Open the `*.pftrace` files under the output directory in <https://ui.perfetto.de
 - The kernel names. The default pattern is `reduce` (`nccl` for `pynccl`). Use `--list-kernels` and `--kernel-regex` when a backend's kernels do not match, or when it launches several kernels per call.
 - The communicator constructors on this branch, and AITER's, were read but not run.
 
-Only eager calls are covered. Context kernels before the all-reduce are the next step.
+- In graph mode, that rocprofv3 traces the kernels a graph replay launches. If it does not, the summary stops with a count mismatch.
+
+## Graph mode
+
+`--graph 1` (`GRAPH=1`) warms up eagerly, captures one graph of `--ingraph-calls` all-reduces back to back inside the communicator's capture context, and replays it. Each captured call reads its own input tensor (`--distinct-inputs 1`, the default), as each layer of a decode graph has its own activations. Every replayed call is one timed call in the summary.
+
+Context kernels before the all-reduce are the next step.

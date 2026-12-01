@@ -4,7 +4,8 @@
 #   ./run_rocprof.sh BACKEND SIZE_BYTES [ITERS]
 #
 # BACKEND is a name from `python3 rocprof_worker.py --list`.
-# Environment: NPROC (8), WARMUPS (20), SYNC_EVERY (10), OUT (rocprof_out/BACKEND_SIZE),
+# Environment: NPROC (8), WARMUPS (20), SYNC_EVERY (10), OUT (rocprof_out/BACKEND_SIZE[_graph]),
+#              GRAPH (0), INGRAPH_CALLS (10), DISTINCT_INPUTS (1),
 #              KERNEL_REGEX (passed to the summary).
 # Exit codes: 0 done, 3 the backend declined the size (no results), else a failure.
 set -u
@@ -15,8 +16,15 @@ ITERS=${3:-100}
 NPROC=${NPROC:-8}
 WARMUPS=${WARMUPS:-20}
 SYNC_EVERY=${SYNC_EVERY:-10}
+GRAPH=${GRAPH:-0}
+INGRAPH_CALLS=${INGRAPH_CALLS:-10}
+DISTINCT_INPUTS=${DISTINCT_INPUTS:-1}
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT=${OUT:-rocprof_out/${BACKEND}_${SIZE}}
+if [[ "$GRAPH" == 1 ]]; then
+  OUT=${OUT:-rocprof_out/${BACKEND}_${SIZE}_graph}
+else
+  OUT=${OUT:-rocprof_out/${BACKEND}_${SIZE}}
+fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -27,6 +35,7 @@ rocprofv3 --kernel-trace --output-format csv pftrace --output-directory "$OUT" -
   torchrun --nproc_per_node="$NPROC" "$HERE/rocprof_worker.py" \
     --backend "$BACKEND" --size "$SIZE" -n "$ITERS" \
     --warmups "$WARMUPS" --sync-every "$SYNC_EVERY" --out-dir "$OUT" \
+    --graph "$GRAPH" --ingraph-calls "$INGRAPH_CALLS" --distinct-inputs "$DISTINCT_INPUTS" \
   2>&1 | tee "$OUT/worker.log"
 status=${PIPESTATUS[0]}
 

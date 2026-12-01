@@ -6,6 +6,15 @@ kernel trace with summarize_rocprof.py.
     python3 rocprof_worker.py --list
     torchrun --nproc_per_node=8 rocprof_worker.py \
         --backend sglang_custom --size 65536 -n 100
+    torchrun --nproc_per_node=8 rocprof_worker.py \
+        --backend sglang_custom --size 65536 -n 100 --graph 1 --ingraph-calls 10
+
+Eager (--graph 0): --warmups calls, then -n calls.
+Graph (--graph 1): --warmups eager calls, then one CUDA graph with
+--ingraph-calls all-reduces back to back is captured and replayed --warmups
+times, then -n times. Each captured call reads its own input tensor unless
+--distinct-inputs 0, as in a decode graph where every layer has its own
+activations.
 
 Every rank makes the same calls. If the backend declines the size on any rank,
 no rank runs the loop: rank 0 writes declined.txt into --out-dir and every rank
@@ -15,6 +24,7 @@ exits with code 3, so there are no results for that backend and size.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import json
 import os
@@ -39,7 +49,9 @@ def _open_custom_ar(module_name):
                 return "declined by should_custom_ar"
             return None
 
-        return comm, check, comm.custom_all_reduce
+        # capture() makes the captured calls use the graph's own input
+        # addresses, and registers them with the peers when it exits.
+        return comm, check, comm.custom_all_reduce, comm.capture
 
     return open_
 
@@ -58,7 +70,9 @@ def _open_sglang_quick(group, device, max_size):
             return "declined by should_quick_allreduce"
         return None
 
-    return comm, check, comm.quick_all_reduce
+    # QuickReduce copies through a fixed IPC buffer, so a graph needs no
+    # capture context.
+    return comm, check, comm.quick_all_reduce, contextlib.nullcontext
 
 
 def _open_pynccl(group, device, max_size):
@@ -69,11 +83,12 @@ def _open_pynccl(group, device, max_size):
     def check(x):
         return "the communicator is disabled" if comm.disabled else None
 
-    return comm, check, comm.outplace_all_reduce
+    return comm, check, comm.outplace_all_reduce, contextlib.nullcontext
 
 
-# name -> opener(group, device, max_size) -> (communicator, check, call).
+# name -> opener(group, device, max_size) -> (communicator, check, call, capture).
 # check(x) is a reason to decline or None. call(x) returns the output tensor.
+# capture() is the context to enter around a graph capture.
 BACKENDS = {
     "sglang_custom": _open_custom_ar(
         "sglang.srt.distributed.device_communicators.custom_all_reduce"
@@ -89,13 +104,38 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list", action="store_true", help="Print the backend names and exit.")
     parser.add_argument("--backend", choices=sorted(BACKENDS))
     parser.add_argument("--size", type=int, help="Message size in bytes.")
-    parser.add_argument("-n", "--iters", type=int, default=100, help="Calls after the warm-up. Default 100.")
-    parser.add_argument("--warmups", type=int, default=20, help="Calls before them. Default 20.")
+    parser.add_argument(
+        "-n",
+        "--iters",
+        type=int,
+        default=100,
+        help="Timed calls (eager) or graph replays (graph). Default 100.",
+    )
+    parser.add_argument(
+        "--warmups",
+        type=int,
+        default=20,
+        help="Calls (eager) or replays (graph) before them. Default 20.",
+    )
     parser.add_argument(
         "--sync-every",
         type=int,
         default=10,
-        help="Barrier across the ranks every this many calls. Default 10.",
+        help="Barrier across the ranks every this many calls or replays. Default 10.",
+    )
+    parser.add_argument("--graph", type=int, choices=(0, 1), default=0)
+    parser.add_argument(
+        "--ingraph-calls",
+        type=int,
+        default=10,
+        help="Graph mode: all-reduces captured back to back in one graph. Default 10.",
+    )
+    parser.add_argument(
+        "--distinct-inputs",
+        type=int,
+        choices=(0, 1),
+        default=1,
+        help="Graph mode: 1 (default) gives each captured call its own input tensor, 0 one tensor for all.",
     )
     parser.add_argument("--dtype", choices=("bf16", "fp16"), default="bf16")
     parser.add_argument("--out-dir", default=".", help="Rank 0 writes run.json or declined.txt here.")
@@ -109,8 +149,10 @@ def main() -> None:
         return
     if not args.backend or not args.size:
         sys.exit("--backend and --size are required (or --list)")
-    if args.iters < 1 or args.warmups < 0 or args.sync_every < 1:
-        sys.exit("-n must be at least 1, --warmups 0 or more, --sync-every at least 1")
+    if args.iters < 1 or args.warmups < 0 or args.sync_every < 1 or args.ingraph_calls < 1:
+        sys.exit("-n, --sync-every and --ingraph-calls must be at least 1, --warmups 0 or more")
+    if args.size % ITEMSIZE:
+        sys.exit(f"--size must be a multiple of {ITEMSIZE} bytes")
 
     import torch
     import torch.distributed as dist
@@ -123,18 +165,22 @@ def main() -> None:
     group = dist.group.WORLD
     rank, world_size = dist.get_rank(), dist.get_world_size()
     dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float16
-    if args.size % ITEMSIZE:
-        sys.exit(f"--size must be a multiple of {ITEMSIZE} bytes")
 
     def barrier() -> None:
         torch.cuda.synchronize()
         dist.barrier(group=group)
 
-    x = torch.randn(args.size // ITEMSIZE, dtype=dtype, device=device)
-    comm, call, reason = None, None, None
+    num_inputs = args.ingraph_calls if args.graph and args.distinct_inputs else 1
+    inputs = [
+        torch.randn(args.size // ITEMSIZE, dtype=dtype, device=device)
+        for _ in range(num_inputs)
+    ]
+    comm, call, capture, reason = None, None, None, None
     try:
-        comm, check, call = BACKENDS[args.backend](group, device, max(args.size, 1 << 20))
-        reason = check(x)
+        comm, check, call, capture = BACKENDS[args.backend](
+            group, device, max(args.size, 1 << 20)
+        )
+        reason = check(inputs[0])
     except Exception as e:
         reason = f"could not open: {type(e).__name__}: {e}"
 
@@ -163,24 +209,45 @@ def main() -> None:
                     "iters": args.iters,
                     "warmups": args.warmups,
                     "sync_every": args.sync_every,
+                    "graph": args.graph,
+                    "ingraph_calls": args.ingraph_calls if args.graph else 1,
+                    "distinct_inputs": args.distinct_inputs if args.graph else 0,
                     "world_size": world_size,
                 },
                 f,
                 indent=2,
             )
 
-    def step() -> None:
+    def step(x) -> None:
         if call(x) is None:
             raise RuntimeError(f"{args.backend} returned no output")
 
-    for _ in range(args.warmups):
-        step()
-    barrier()
-    for i in range(args.iters):
-        step()
-        if (i + 1) % args.sync_every == 0:
-            barrier()
-    barrier()
+    def run(count: int, once) -> None:
+        for i in range(count):
+            once()
+            if (i + 1) % args.sync_every == 0:
+                barrier()
+        barrier()
+
+    # Eager warm-up in both modes: it builds kernels and workspaces before any capture.
+    run(args.warmups, lambda: step(inputs[0]))
+    if not args.graph:
+        run(args.iters, lambda: step(inputs[0]))
+    else:
+        graph = torch.cuda.CUDAGraph()
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        # Leaving capture() registers the captured inputs with the peers. That
+        # is a collective, so it runs after the capture ends, on every rank.
+        with capture():
+            with torch.cuda.graph(graph, stream=stream):
+                for j in range(args.ingraph_calls):
+                    step(inputs[j % num_inputs])
+        # Registration agreed on the addresses but did not wait for the peers.
+        barrier()
+        run(args.warmups, graph.replay)
+        run(args.iters, graph.replay)
+        del graph
     close(comm)
     barrier()
     dist.destroy_process_group()

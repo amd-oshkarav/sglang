@@ -5,7 +5,9 @@
 
 OUT_DIR holds one ``*kernel_trace.csv`` per process (one per rank) and the
 ``run.json`` the worker wrote. The i-th all-reduce call of every rank is one
-logical all-reduce. For each call, over the ranks:
+logical all-reduce. In graph mode every replayed call counts, so -n replays of
+a graph with K captured calls give n*K timed calls. For each call, over the
+ranks:
 
   slowest_us         the longest kernel time of any rank. A rank that arrived
                      early waits for the others inside its kernel, so this
@@ -66,6 +68,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ranks", type=int, help="Traces expected with the kernels. Default: world_size of run.json.")
     parser.add_argument("--warmups", type=int, help="Default: run.json.")
     parser.add_argument("--iters", type=int, help="Default: run.json.")
+    parser.add_argument("--ingraph-calls", type=int, help="Graph mode. Default: run.json.")
     parser.add_argument("--per-call", metavar="CSV", help="Write one row per timed call here.")
     return parser
 
@@ -113,18 +116,24 @@ def main() -> None:
             "See --list-kernels and --kernel-regex."
         )
 
-    calls = warmups + iters
+    graph = bool(run.get("graph", 0))
+    ingraph = (args.ingraph_calls or run.get("ingraph_calls", 1)) if graph else 1
+    # Graph mode: eager warm-up calls, then warm-up replays, then timed replays.
+    skipped = warmups + warmups * ingraph if graph else warmups
+    timed = iters * ingraph
+    calls = skipped + timed
     counts = {path: len(hits) for path, hits in per_rank}
     if any(n % calls for n in counts.values()) or len(set(counts.values())) != 1:
         sys.exit(
             f"the matching kernels per rank are {sorted(counts.values())}, which is not "
             f"a whole number per call for {calls} calls on every rank. "
-            "See --list-kernels and --kernel-regex."
+            "See --list-kernels and --kernel-regex. In graph mode, check that "
+            "rocprofv3 traces the replayed kernels."
         )
     per_call = counts[per_rank[0][0]] // calls
 
     rows = []
-    for call in range(warmups, calls):
+    for call in range(skipped, calls):
         spans = []
         for _, hits in per_rank:
             part = hits[call * per_call : (call + 1) * per_call]
@@ -133,7 +142,7 @@ def main() -> None:
         ends = [e for _, e in spans]
         rows.append(
             {
-                "call": call - warmups,
+                "call": call - skipped,
                 "slowest_us": max(e - s for s, e in spans) / 1000,
                 "last_start_to_end_us": (max(ends) - max(starts)) / 1000,
                 "start_spread_us": (max(starts) - min(starts)) / 1000,
@@ -146,9 +155,11 @@ def main() -> None:
             writer.writeheader()
             writer.writerows(rows)
 
+    mode = f"graph, {ingraph} calls per replay" if graph else "eager"
     print(
         f"backend={run.get('backend', '?')} size={run.get('size', '?')}B ranks={ranks} "
-        f"timed calls={iters} (after {warmups} warm-up) kernels per call={per_call}"
+        f"mode={mode} timed calls={timed} (after {skipped} warm-up) "
+        f"kernels per call={per_call}"
     )
     print(f"{'microseconds':<22}{'median':>10}{'mean':>10}{'min':>10}{'max':>10}")
     for key in ("slowest_us", "last_start_to_end_us", "start_spread_us"):
