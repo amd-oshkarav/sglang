@@ -98,6 +98,27 @@ BACKENDS = {
     "pynccl": _open_pynccl,
 }
 
+# The kernel that runs right before the all-reduce, named as in the trace.
+# STAND-IN: the real mlp_reduction kernel is not in this checkout. This one has
+# the same shape and dtype as its name (bf16, 8192 columns, one reduction over
+# the rows) and is only there so the pair can be profiled. Replace the body
+# with the real call once its Python entry point is known.
+PRE_KERNEL_COLUMNS = 8192
+
+
+def _pre_mlp_reduction_standin(torch, dtype, device):
+    scratch = torch.empty(PRE_KERNEL_COLUMNS, dtype=dtype, device=device)
+
+    def run(x) -> None:
+        torch.sum(x.view(-1, PRE_KERNEL_COLUMNS), dim=0, out=scratch)
+
+    return run
+
+
+PRE_KERNELS = {
+    "mlp_reduction_bf16_bf16_t11_n8192_m0e0_w0_s8_r8192_b1024": _pre_mlp_reduction_standin,
+}
+
 
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -138,6 +159,13 @@ def create_parser() -> argparse.ArgumentParser:
         help="Graph mode: 1 (default) gives each captured call its own input tensor, 0 one tensor for all.",
     )
     parser.add_argument("--dtype", choices=("bf16", "fp16"), default="bf16")
+    parser.add_argument(
+        "--pre-kernel",
+        choices=sorted(PRE_KERNELS),
+        default=None,
+        help="One kernel run right before every all-reduce call, on every rank, "
+        "captured in graph mode too. Default: none.",
+    )
     parser.add_argument("--out-dir", default=".", help="Rank 0 writes run.json or declined.txt here.")
     return parser
 
@@ -153,6 +181,8 @@ def main() -> None:
         sys.exit("-n, --sync-every and --ingraph-calls must be at least 1, --warmups 0 or more")
     if args.size % ITEMSIZE:
         sys.exit(f"--size must be a multiple of {ITEMSIZE} bytes")
+    if args.pre_kernel and (args.size // ITEMSIZE) % PRE_KERNEL_COLUMNS:
+        sys.exit(f"--pre-kernel needs --size to hold whole rows of {PRE_KERNEL_COLUMNS} elements")
 
     import torch
     import torch.distributed as dist
@@ -175,6 +205,7 @@ def main() -> None:
         torch.randn(args.size // ITEMSIZE, dtype=dtype, device=device)
         for _ in range(num_inputs)
     ]
+    pre = PRE_KERNELS[args.pre_kernel](torch, dtype, device) if args.pre_kernel else None
     comm, call, capture, reason = None, None, None, None
     try:
         comm, check, call, capture = BACKENDS[args.backend](
@@ -212,6 +243,7 @@ def main() -> None:
                     "graph": args.graph,
                     "ingraph_calls": args.ingraph_calls if args.graph else 1,
                     "distinct_inputs": args.distinct_inputs if args.graph else 0,
+                    "pre_kernel": args.pre_kernel,
                     "world_size": world_size,
                 },
                 f,
@@ -219,6 +251,8 @@ def main() -> None:
             )
 
     def step(x) -> None:
+        if pre is not None:
+            pre(x)
         if call(x) is None:
             raise RuntimeError(f"{args.backend} returned no output")
 

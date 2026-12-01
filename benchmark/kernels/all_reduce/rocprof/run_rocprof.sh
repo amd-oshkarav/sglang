@@ -6,6 +6,7 @@
 # BACKEND is a name from `python3 rocprof_worker.py --list`.
 # Environment: NPROC (8), WARMUPS (20), SYNC_EVERY (10), OUT (rocprof_out/BACKEND_SIZE[_graph]),
 #              GRAPH (0), INGRAPH_CALLS (10), DISTINCT_INPUTS (1),
+#              PRE_KERNEL (one kernel before each all-reduce, see rocprof_worker.py --help),
 #              KERNEL_REGEX (passed to the summary).
 # Exit codes: 0 done, 3 the backend declined the size (no results), else a failure.
 set -u
@@ -36,6 +37,7 @@ rocprofv3 --kernel-trace --output-format csv pftrace --output-directory "$OUT" -
     --backend "$BACKEND" --size "$SIZE" -n "$ITERS" \
     --warmups "$WARMUPS" --sync-every "$SYNC_EVERY" --out-dir "$OUT" \
     --graph "$GRAPH" --ingraph-calls "$INGRAPH_CALLS" --distinct-inputs "$DISTINCT_INPUTS" \
+    ${PRE_KERNEL:+--pre-kernel "$PRE_KERNEL"} \
   2>&1 | tee "$OUT/worker.log"
 status=${PIPESTATUS[0]}
 
