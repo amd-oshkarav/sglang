@@ -5,9 +5,9 @@
 
 OUT_DIR holds one ``*kernel_trace.csv`` per process (one per rank) and the
 ``run.json`` the worker wrote. The i-th all-reduce call of every rank is one
-logical all-reduce. In graph mode every replayed call counts, so -n replays of
-a graph with K captured calls give n*K timed calls. For each call, over the
-ranks:
+logical all-reduce. A sequence of the scenario holds n_iter all-reduce calls, and
+every call of every timed sequence (or replay, in graph mode) counts, so -n
+sequences give n*n_iter timed calls. For each call, over the ranks:
 
   slowest_us         the longest kernel time of any rank. A rank that arrived
                      early waits for the others inside its kernel, so this
@@ -21,9 +21,8 @@ ranks:
 
 The first call after each barrier is dropped, because it absorbs the release
 skew of the barrier, which is not arrival skew of the workload. The worker
-makes a barrier every --sync-every calls (every --sync-every replays in graph
-mode, and then only the first call of that replay counts as first). Use
---keep-barrier-calls to keep them.
+makes a barrier every --sync-every sequences (replays in graph mode), and only
+the first call of that block counts as first. Use --keep-barrier-calls to keep it.
 
 Each is reported as the median over the timed calls. Timestamps of different
 processes are assumed comparable, which holds on one node if rocprofv3 uses one
@@ -42,9 +41,17 @@ import statistics
 import sys
 from collections import Counter
 
-# The kernel names of each backend. Anything with "reduce" in its name is an
-# all-reduce kernel; PyNccl's names do not always say so.
-DEFAULT_REGEX = {"pynccl": r"(?i)nccl"}
+# The kernel names of each collective. Seen in traces: quickreduce::allreduce_...
+# for sglang_quick and cross_device_reduce_2stage for sglang_custom. aiter_custom
+# is assumed to name its kernels like sglang_custom (not verified). A pattern as
+# short as "reduce" would also match the mock at::native::reduce_kernel of a
+# scenario. PyNccl's names do not always say "reduce".
+DEFAULT_REGEX = {
+    "sglang_quick": r"(?i)quickreduce",
+    "sglang_custom": r"(?i)cross_device_reduce",
+    "aiter_custom": r"(?i)cross_device_reduce",
+    "pynccl": r"(?i)nccl",
+}
 FALLBACK_REGEX = r"(?i)reduce"
 
 
@@ -72,12 +79,12 @@ def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("out_dir")
     parser.add_argument("--list-kernels", action="store_true", help="List the kernels in the traces and exit.")
-    parser.add_argument("--kernel-regex", help="Kernels that belong to the all-reduce. Default depends on the backend.")
+    parser.add_argument("--kernel-regex", help="Kernels that belong to the all-reduce. Default depends on the collective.")
     parser.add_argument("--ranks", type=int, help="Traces expected with the kernels. Default: world_size of run.json.")
     parser.add_argument("--warmups", type=int, help="Default: run.json.")
     parser.add_argument("--iters", type=int, help="Default: run.json.")
-    parser.add_argument("--ingraph-calls", type=int, help="Graph mode. Default: run.json.")
-    parser.add_argument("--sync-every", type=int, help="Barrier interval of the worker. Default: run.json.")
+    parser.add_argument("--n-iter", type=int, help="All-reduce calls per sequence. Default: run.json.")
+    parser.add_argument("--sync-every", type=int, help="Barrier interval of the worker, in sequences. Default: run.json.")
     parser.add_argument(
         "--keep-barrier-calls",
         action="store_true",
@@ -119,7 +126,7 @@ def main() -> None:
     sync_every = args.sync_every or run.get("sync_every")
     if sync_every is None and not args.keep_barrier_calls:
         sys.exit("need run.json or --sync-every to find the calls after a barrier, or --keep-barrier-calls")
-    regex = re.compile(args.kernel_regex or DEFAULT_REGEX.get(run.get("backend"), FALLBACK_REGEX))
+    regex = re.compile(args.kernel_regex or DEFAULT_REGEX.get(run.get("collective"), FALLBACK_REGEX))
 
     # One list of (start, end) per rank, in the order the kernels ran.
     per_rank = []
@@ -134,10 +141,10 @@ def main() -> None:
         )
 
     graph = bool(run.get("graph", 0))
-    ingraph = (args.ingraph_calls or run.get("ingraph_calls", 1)) if graph else 1
-    # Graph mode: eager warm-up calls, then warm-up replays, then timed replays.
-    skipped = warmups + warmups * ingraph if graph else warmups
-    timed = iters * ingraph
+    n_iter = args.n_iter or run.get("n_iter", 1)
+    # Graph mode: eager warm-up sequences, then warm-up replays, then timed replays.
+    skipped = (warmups + warmups if graph else warmups) * n_iter
+    timed = iters * n_iter
     calls = skipped + timed
     counts = {path: len(hits) for path, hits in per_rank}
     if any(n % calls for n in counts.values()) or len(set(counts.values())) != 1:
@@ -152,7 +159,7 @@ def main() -> None:
     rows = []
     dropped = 0
     # The first call after a barrier is the first call of every block.
-    block = None if args.keep_barrier_calls else sync_every * ingraph
+    block = None if args.keep_barrier_calls else sync_every * n_iter
     for call in range(skipped, calls):
         if block and (call - skipped) % block == 0:
             dropped += 1
@@ -181,10 +188,10 @@ def main() -> None:
             writer.writeheader()
             writer.writerows(rows)
 
-    mode = f"graph, {ingraph} calls per replay" if graph else "eager"
+    mode = "graph" if graph else "eager"
     print(
-        f"backend={run.get('backend', '?')} size={run.get('size', '?')}B ranks={ranks} "
-        f"mode={mode} timed calls={timed} (after {skipped} warm-up), "
+        f"collective={run.get('collective', '?')} size={run.get('size', '?')}B ranks={ranks} "
+        f"mode={mode} n_iter={n_iter} timed calls={timed} (after {skipped} warm-up), "
         f"{len(rows)} used after dropping {dropped} first-after-barrier calls, "
         f"kernels per call={per_call}"
     )

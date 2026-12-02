@@ -1,29 +1,30 @@
 #!/bin/bash
-# Profile one all-reduce backend at one size with rocprofv3, then summarize.
+# Profile one scenario at one size with rocprofv3, then summarize.
 #
-#   ./run_rocprof.sh BACKEND SIZE_BYTES [ITERS]
+#   ./run_rocprof.sh SCENARIO_JSON SIZE_BYTES [ITERS]
 #
-# BACKEND is a name from `python3 rocprof_worker.py --list`.
+# SCENARIO_JSON names the collective, the kernels around it and how often it runs
+# in one sequence; see the top of rocprof_worker.py. ITERS is the number of timed
+# sequences.
 # Environment: NPROC (8), WARMUPS (20), SYNC_EVERY (10),
-#              OUT (the output directory; default OUT_ROOT/BACKEND_SIZE[_graph][_noprof]_TIMESTAMP),
+#              OUT (the output directory; default OUT_ROOT/SCENARIONAME_SIZE[_graph][_noprof]_TIMESTAMP,
+#              SCENARIONAME is the file name of the scenario without .json),
 #              OUT_ROOT (default /workspace/collectives if /workspace exists, else rocprof_out;
 #              in the container /workspace is the home directory, so results outlive the node),
-#              GRAPH (0), INGRAPH_CALLS (10), DISTINCT_INPUTS (1),
-#              PRE_KERNEL (one kernel before each all-reduce, see rocprof_worker.py --help),
+#              GRAPH (0), DISTINCT_INPUTS (1),
 #              KERNEL_REGEX (passed to the summary),
 #              PROFILER (1; 0 runs the same torchrun without rocprofv3, to compare the
 #              wall-clock line of the worker with and without the profiler).
 # Exit codes: 0 done, 3 the backend declined the size (no results), else a failure.
 set -u
 
-BACKEND=${1:?usage: run_rocprof.sh BACKEND SIZE_BYTES [ITERS]}
-SIZE=${2:?usage: run_rocprof.sh BACKEND SIZE_BYTES [ITERS]}
+SCENARIO=${1:?usage: run_rocprof.sh SCENARIO_JSON SIZE_BYTES [ITERS]}
+SIZE=${2:?usage: run_rocprof.sh SCENARIO_JSON SIZE_BYTES [ITERS]}
 ITERS=${3:-100}
 NPROC=${NPROC:-8}
 WARMUPS=${WARMUPS:-20}
 SYNC_EVERY=${SYNC_EVERY:-10}
 GRAPH=${GRAPH:-0}
-INGRAPH_CALLS=${INGRAPH_CALLS:-10}
 DISTINCT_INPUTS=${DISTINCT_INPUTS:-1}
 PROFILER=${PROFILER:-1}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -34,7 +35,8 @@ if [[ -z "${OUT_ROOT:-}" ]]; then
   if [[ -d /workspace ]]; then OUT_ROOT=/workspace/collectives; else OUT_ROOT=rocprof_out; fi
 fi
 # A time stamp in the name, so a rerun never deletes an earlier result.
-OUT=${OUT:-$OUT_ROOT/${BACKEND}_${SIZE}${SUFFIX}_$(date +%Y%m%d_%H%M%S)}
+NAME=$(basename "$SCENARIO" .json)
+OUT=${OUT:-$OUT_ROOT/${NAME}_${SIZE}${SUFFIX}_$(date +%Y%m%d_%H%M%S)}
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -48,10 +50,9 @@ if [[ "$PROFILER" == 1 ]]; then
 fi
 "${PROF[@]}" \
   torchrun --nproc_per_node="$NPROC" "$HERE/rocprof_worker.py" \
-    --backend "$BACKEND" --size "$SIZE" -n "$ITERS" \
+    --scenario "$SCENARIO" --size "$SIZE" -n "$ITERS" \
     --warmups "$WARMUPS" --sync-every "$SYNC_EVERY" --out-dir "$OUT" \
-    --graph "$GRAPH" --ingraph-calls "$INGRAPH_CALLS" --distinct-inputs "$DISTINCT_INPUTS" \
-    ${PRE_KERNEL:+--pre-kernel "$PRE_KERNEL"} \
+    --graph "$GRAPH" --distinct-inputs "$DISTINCT_INPUTS" \
   2>&1 | tee "$OUT/worker.log"
 status=${PIPESTATUS[0]}
 

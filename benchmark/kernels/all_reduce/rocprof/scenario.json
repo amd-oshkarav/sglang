@@ -1,0 +1,6 @@
+{
+  "n_iter": 3,
+  "collective": "sglang_quick",
+  "pre-kernel": "mlp_reduction_bf16_bf16_t11_n8192_m0e0_w0_s8_r8192_b1024",
+  "inbetween-kernels": ["sleep_us_30", "mlp_reduction_bf16_bf16_t11_n8192_m0e0_w0_s8_r8192_b1024"]
+}
