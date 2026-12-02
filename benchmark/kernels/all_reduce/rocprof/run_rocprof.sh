@@ -4,7 +4,10 @@
 #   ./run_rocprof.sh BACKEND SIZE_BYTES [ITERS]
 #
 # BACKEND is a name from `python3 rocprof_worker.py --list`.
-# Environment: NPROC (8), WARMUPS (20), SYNC_EVERY (10), OUT (rocprof_out/BACKEND_SIZE[_graph]),
+# Environment: NPROC (8), WARMUPS (20), SYNC_EVERY (10),
+#              OUT (the output directory; default OUT_ROOT/BACKEND_SIZE[_graph][_noprof]_TIMESTAMP),
+#              OUT_ROOT (default /workspace/collectives if /workspace exists, else rocprof_out;
+#              in the container /workspace is the home directory, so results outlive the node),
 #              GRAPH (0), INGRAPH_CALLS (10), DISTINCT_INPUTS (1),
 #              PRE_KERNEL (one kernel before each all-reduce, see rocprof_worker.py --help),
 #              KERNEL_REGEX (passed to the summary),
@@ -27,10 +30,15 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SUFFIX=""
 [[ "$GRAPH" == 1 ]] && SUFFIX="_graph"
 [[ "$PROFILER" != 1 ]] && SUFFIX="${SUFFIX}_noprof"
-OUT=${OUT:-rocprof_out/${BACKEND}_${SIZE}${SUFFIX}}
+if [[ -z "${OUT_ROOT:-}" ]]; then
+  if [[ -d /workspace ]]; then OUT_ROOT=/workspace/collectives; else OUT_ROOT=rocprof_out; fi
+fi
+# A time stamp in the name, so a rerun never deletes an earlier result.
+OUT=${OUT:-$OUT_ROOT/${BACKEND}_${SIZE}${SUFFIX}_$(date +%Y%m%d_%H%M%S)}
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
+echo "results: $OUT"
 
 # One process per GPU, all under the profiler: rocprofv3 writes one
 # *kernel_trace.csv per process. csv is for the summary, pftrace for Perfetto.

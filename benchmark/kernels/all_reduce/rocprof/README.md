@@ -13,10 +13,12 @@ python3 rocprof_worker.py --list
 ./run_rocprof.sh sglang_custom 65536 200          # 8 GPUs, 200 timed calls
 GRAPH=1 INGRAPH_CALLS=10 ./run_rocprof.sh sglang_custom 65536 50   # 50 replays of 10 captured calls
 NPROC=4 KERNEL_REGEX='cross_device_reduce' ./run_rocprof.sh aiter_custom 1048576
-python3 summarize_rocprof.py rocprof_out/sglang_custom_65536 --list-kernels
+python3 summarize_rocprof.py /workspace/collectives/sglang_custom_65536_<timestamp> --list-kernels
 ```
 
 Open the `*.pftrace` files under the output directory in <https://ui.perfetto.dev>.
+
+The output directory is `OUT_ROOT/BACKEND_SIZE[_graph][_noprof]_TIMESTAMP` and is printed as `results: ...` when the run starts. `OUT_ROOT` is `/workspace/collectives` when `/workspace` exists (in the debug container it is the home directory, so the results stay on the host after the node is gone) and `rocprof_out` otherwise. The time stamp means a rerun never deletes an earlier result. `OUT=...` sets the directory yourself, and then it is deleted first.
 
 ## What the summary reports, per timed call, as a median
 
@@ -60,7 +62,7 @@ With `--pre-kernel`, both include the pre-kernel. These numbers do not depend on
 
 ```bash
 ./run_rocprof.sh sglang_custom 65536 200               # with rocprofv3
-PROFILER=0 ./run_rocprof.sh sglang_custom 65536 200    # same torchrun, no profiler, output in ..._noprof
+PROFILER=0 ./run_rocprof.sh sglang_custom 65536 200    # same torchrun, no profiler, directory name has _noprof
 ```
 
 Context kernels before the all-reduce are the next step.
