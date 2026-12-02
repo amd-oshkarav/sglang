@@ -28,6 +28,7 @@ import contextlib
 import importlib
 import json
 import os
+import random
 import statistics
 import sys
 import time
@@ -168,6 +169,20 @@ def create_parser() -> argparse.ArgumentParser:
         help="One kernel run right before every all-reduce call, on every rank, "
         "captured in graph mode too. Default: none.",
     )
+    parser.add_argument(
+        "--delay-us",
+        type=float,
+        default=0.0,
+        help="Eager mode only. In each block of world-size calls every rank is the "
+        "late one once, in random order, and it first runs a delay of this many "
+        "microseconds, so it reaches the all-reduce late. Default 0 (off).",
+    )
+    parser.add_argument(
+        "--delay-seed",
+        type=int,
+        default=0,
+        help="Seed of the random choice of the late rank. Same seed, same choices.",
+    )
     parser.add_argument("--out-dir", default=".", help="Rank 0 writes run.json or declined.txt here.")
     return parser
 
@@ -185,6 +200,10 @@ def main() -> None:
         sys.exit(f"--size must be a multiple of {ITEMSIZE} bytes")
     if args.pre_kernel and (args.size // ITEMSIZE) % PRE_KERNEL_COLUMNS:
         sys.exit(f"--pre-kernel needs --size to hold whole rows of {PRE_KERNEL_COLUMNS} elements")
+    if args.delay_us < 0:
+        sys.exit("--delay-us must be 0 or more")
+    if args.delay_us and args.graph:
+        sys.exit("--delay-us works in eager mode only: a graph replays one fixed choice of late rank")
 
     import torch
     import torch.distributed as dist
@@ -246,6 +265,8 @@ def main() -> None:
                     "ingraph_calls": args.ingraph_calls if args.graph else 1,
                     "distinct_inputs": args.distinct_inputs if args.graph else 0,
                     "pre_kernel": args.pre_kernel,
+                    "delay_us": args.delay_us,
+                    "delay_seed": args.delay_seed,
                     "world_size": world_size,
                 },
                 f,
@@ -289,10 +310,28 @@ def main() -> None:
                 wall["block_ns_per_call"].append((time.perf_counter_ns() - started) / in_block)
         barrier()
 
+    # Eager: with --delay-us, the late rank of each call comes from a schedule.
+    # Every rank builds the same schedule from the same seed, so all ranks agree
+    # on each call without talking. picks records the late rank of every call.
+    picks = []
+    eager_step = step
+    if args.delay_us:
+        if not hasattr(torch.cuda, "_sleep"):
+            sys.exit("--delay-us needs torch.cuda._sleep, which this torch does not have")
+        cycles_per_us = calibrate_cycles_per_us(torch, device)
+        schedule = late_rank_schedule(world_size, args.delay_seed)
+
+        def eager_step(x) -> None:
+            late = next(schedule)
+            picks.append(late)
+            if rank == late:
+                torch.cuda._sleep(max(1, int(args.delay_us * cycles_per_us)))
+            step(x)
+
     # Eager warm-up in both modes: it builds kernels and workspaces before any capture.
-    run(args.warmups, lambda: step(inputs[0]))
+    run(args.warmups, lambda: eager_step(inputs[0]))
     if not args.graph:
-        run(args.iters, lambda: step(inputs[0]), record=True)
+        run(args.iters, lambda: eager_step(inputs[0]), record=True)
     else:
         graph = torch.cuda.CUDAGraph()
         stream = torch.cuda.Stream()
@@ -308,6 +347,10 @@ def main() -> None:
         run(args.warmups, graph.replay)
         run(args.iters, graph.replay, record=True)
         del graph
+
+    if rank == 0 and picks:
+        with open(os.path.join(args.out_dir, "late_ranks.txt"), "w") as f:
+            f.write("\n".join(str(p) for p in picks) + "\n")
 
     per_call = args.ingraph_calls if args.graph else 1
     mine = {
@@ -340,6 +383,29 @@ def main() -> None:
     close(comm)
     barrier()
     dist.destroy_process_group()
+
+
+def late_rank_schedule(world_size: int, seed: int):
+    """Yield the late rank of each call. Each block of world_size calls holds
+    every rank once, in an order that the seed shuffles."""
+    rng = random.Random(seed)
+    while True:
+        order = list(range(world_size))
+        rng.shuffle(order)
+        yield from order
+
+
+def calibrate_cycles_per_us(torch, device) -> float:
+    """How many torch.cuda._sleep cycles take one microsecond on this GPU."""
+    cycles = 20_000_000
+    torch.cuda._sleep(1_000_000)  # warm up
+    start = torch.cuda.Event(enable_timing=True)
+    end = torch.cuda.Event(enable_timing=True)
+    start.record()
+    torch.cuda._sleep(cycles)
+    end.record()
+    torch.cuda.synchronize(device)
+    return cycles / (start.elapsed_time(end) * 1000)
 
 
 def close(comm) -> None:

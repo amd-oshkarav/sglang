@@ -21,7 +21,7 @@ Open the `*.pftrace` files under the output directory in <https://ui.perfetto.de
 ## What the summary reports, per timed call, as a median
 
 - `slowest_us`: the longest kernel time of any rank. An early rank waits for the others inside its kernel, so this includes the wait.
-- `last_start_to_end_us`: from the last rank's start to the last rank's end, so without the wait.
+- `last_start_to_end_us`: the latest end of any rank minus the latest start of any rank, so without the wait. The two can come from different ranks.
 - `start_spread_us`: how far apart the ranks started the kernel.
 
 ## Not verified yet
@@ -37,6 +37,15 @@ Open the `*.pftrace` files under the output directory in <https://ui.perfetto.de
 ## Graph mode
 
 `--graph 1` (`GRAPH=1`) warms up eagerly, captures one graph of `--ingraph-calls` all-reduces back to back inside the communicator's capture context, and replays it. Each captured call reads its own input tensor (`--distinct-inputs 1`, the default), as each layer of a decode graph has its own activations. Every replayed call is one timed call in the summary.
+
+## Late rank (`--delay-us`, eager mode only)
+
+`--delay-us D --delay-seed S` makes one rank late on each eager call. In each block of `world_size` calls every rank is late once, in an order that the seed shuffles. Every rank builds the same schedule, and every backend with the same seed sees the same sequence. The late rank first runs a `torch.cuda._sleep` for D µs on its stream, then the all-reduce. Warm-ups count too. `late_ranks.txt` holds the drawn rank of each call, in order: warm-up calls first.
+
+- The sleep kernel is in the trace. The default kernel pattern does not match it, so the summary does not count it. Check with `--list-kernels` once the name is known.
+- The sleep is calibrated per GPU at start-up. The count per microsecond is not verified yet.
+- Graph mode is refused: a graph replays one fixed choice of late rank.
+- Not verified: that `torch.cuda._sleep` exists in the ROCm build, and that the trace records the sleep as a kernel.
 
 ## Wall clock, with and without the profiler
 
