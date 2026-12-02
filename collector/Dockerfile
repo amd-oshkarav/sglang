@@ -1,10 +1,11 @@
-# collector_261201_qwen_3.8_mono_156_k1: the 20261127 SGLang nightly with sgl-project/sglang#46059 (the Hadamard-32
+# collector_261202_qwen_3.8_mono_156_k1b: the 20261127 SGLang nightly with sgl-project/sglang#46059 (the Hadamard-32
 # rotation of the online MXFP4 GDN projections, on by default) and the sgl-amd-mono plugin at PLUGIN_SHA of
-# omirosh/sgl-amd-mono: q38v3/7b-hadamard-k1, the K1 fix (one lane rotates a whole Hadamard-32 block) on
+# omirosh/sgl-amd-mono: q38v3/7b-hadamard-k1, the K1 fix (one lane rotates a whole Hadamard-32 block when each lane
+# has a block: ca050d2 on eaae5c4) on
 # sgl-project/sgl-amd-mono#156 at 9655f39 (the Hadamard-32 builds of K1, K2 and layer_block).
 # The SGLang and the AITER are those of collector_261130_qwen_3.8_mono_156. Only PLUGIN_SHA changes.
 # The base AITER has the rotation of per_1x32_f4_quant_hip (ROCm/aiter#6734). No AITER change.
-# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261201_qwen_3.8_mono_156_k1 collector/
+# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261202_qwen_3.8_mono_156_k1b collector/
 ARG BASE_IMAGE=rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127@sha256:235b2a4f83ac071b081324bb338dc87210263f997448666ad489141c3594d777
 FROM ${BASE_IMAGE}
 ARG BASE_IMAGE
@@ -13,7 +14,7 @@ ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
 ARG SGLANG_REV=8d612e062afa14ad798652c448fa6fad615a42b5
 ARG AITER_REV=581579ab51ca26ddd4a08a6aa6aa983a78aaf276
 ARG PLUGIN_REPO=https://github.com/omirosh/sgl-amd-mono.git
-ARG PLUGIN_SHA=eaae5c420fb1239f1757af319373b06c5e5f524f
+ARG PLUGIN_SHA=ca050d28757f44f8e345ae7987fa7f1ff26cf36e
 LABEL ai.amd.base_image="${BASE_IMAGE}" ai.amd.sglang="${SGLANG_REPO}@${SGLANG_REV}" ai.amd.aiter="${AITER_REV}" \
       ai.amd.sgl_amd_mono="${PLUGIN_REPO}@${PLUGIN_SHA}" ai.amd.sglang_prs="sgl-project/sglang#46059@122da99f69"
 
@@ -36,6 +37,7 @@ RUN set -eux; \
     python3 -c "import sgl_amd_mono; assert 'Qwen3_5MoeForCausalLM' in {k[0] if isinstance(k, tuple) else k for k in sgl_amd_mono.SPECS}"; \
     python3 -c "from sgl_amd_mono.qwen38_a95b_mxfp4 import spec; assert hasattr(spec, '_rotated')"; \
     grep -q '^def hadamard32_lds' sgl_amd_mono/qwen38_a95b_mxfp4/gfx950/mono/ops.py; \
+    grep -qF 's * k // 32 >= THREADS else 8' sgl_amd_mono/qwen38_a95b_mxfp4/gfx950/layer.py; \
     mkdir -p /etc/sglang-build; \
     { \
       echo "base_image=${BASE_IMAGE}"; \
