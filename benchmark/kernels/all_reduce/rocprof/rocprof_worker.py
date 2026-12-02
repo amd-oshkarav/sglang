@@ -5,25 +5,26 @@ kernel trace with summarize_rocprof.py.
 
     python3 rocprof_worker.py --list
     torchrun --nproc_per_node=8 rocprof_worker.py \
-        --scenario scenario.json --size 65536 -n 100
-    torchrun --nproc_per_node=8 rocprof_worker.py \
-        --scenario scenario.json --size 65536 -n 100 --graph 1
+        --scenario scenario.json --size 65536
 
 scenario.json (all keys but "collective" and "n_iter" are optional):
 
-    {"n_iter": 3, "collective": "sglang_quick",
+    {"n_iter": 3, "collective": "<full class name>", "mode": "eager",
      "pre-kernel": "<x>", "inbetween-kernels": ["<A>", "<B>", "<Z>"]}
 
-One sequence is  <x> <coll> <A> <B> <Z> <coll> <A> <B> <Z> <coll>: the pre-kernel once,
-then the collective n_iter times with the in-between kernels between every two
-of them. "collective" is a backend name from --list, the kernels are names from
-the kernel list of --list. Every kernel reads the input tensor of the
-neighbouring collective. In most scenarios x is the same kernel as Z, but they
-are separate keys.
+One sequence is  <x> (<coll> <A> <B> <Z>)^(n_iter-1) <coll>: the pre-kernel once,
+then the collective n_iter times with the in-between kernels between every two of
+them. An empty inbetween-kernels list gives <x> <coll>^n_iter, and an empty or
+missing pre-kernel gives no pre-kernel. "collective" is the full class name of a
+communicator, as in the tune tables, from the collectives list of --list; the
+kernels are names from the kernel list of --list. Every kernel reads the input
+tensor of the neighbouring collective. In most scenarios x is the same kernel as Z,
+but they are separate keys.
 
-Eager (--graph 0): --warmups sequences, then -n sequences.
-Graph (--graph 1): --warmups eager sequences, then one CUDA graph with one
-sequence is captured and replayed --warmups times, then -n times. Each
+"mode" is "eager" (the default) or "graph".
+Eager: --warmups sequences, then one timed sequence.
+Graph: --warmups eager sequences, then one CUDA graph with one
+sequence is captured and replayed --warmups times, then once. Each
 collective of the captured sequence reads its own input tensor unless
 --distinct-inputs 0, as in a decode graph where every layer has its own
 activations.
@@ -47,13 +48,20 @@ import time
 
 DECLINED_EXIT = 3
 ITEMSIZE = 2  # bf16 and fp16
+# One timed sequence per run (one graph replay in graph mode). The warm-ups are
+# set with --warmups.
+TIMED_SEQUENCES = 1
+# "mode" of a scenario: plain launches, or one captured CUDA graph that is replayed.
+MODES = ("eager", "graph")
 
 
-def _open_custom_ar(module_name):
-    """SGLang's and AITER's CustomAllreduce have the same constructor and calls."""
+def _open_custom_ar(qualname):
+    """SGLang's CustomAllreduce and CustomAllReduceV2 and AITER's CustomAllreduce
+    have the same constructor and calls. qualname is module.Class."""
+    module_name, _, class_name = qualname.rpartition(".")
 
     def open_(group, device, max_size):
-        comm = importlib.import_module(module_name).CustomAllreduce(
+        comm = getattr(importlib.import_module(module_name), class_name)(
             group=group, device=device, max_size=max_size
         )
 
@@ -101,16 +109,28 @@ def _open_pynccl(group, device, max_size):
     return comm, check, comm.outplace_all_reduce, contextlib.nullcontext
 
 
-# name -> opener(group, device, max_size) -> (communicator, check, call, capture).
+# A communicator is named by its full class name, module and class, as in the
+# "backend" field of the tune tables (ar-tune/allreduce_configs_*.json). There are
+# no short names.
+SGLANG_CUSTOM = "sglang.srt.distributed.device_communicators.custom_all_reduce.CustomAllreduce"
+SGLANG_CUSTOM_V2 = (
+    "sglang.srt.distributed.device_communicators.custom_all_reduce_v2.CustomAllReduceV2"
+)
+AITER_CUSTOM = "aiter.dist.device_communicators.custom_all_reduce.CustomAllreduce"
+SGLANG_QUICK = "sglang.srt.distributed.device_communicators.quick_all_reduce.QuickAllReduce"
+SGLANG_PYNCCL = "sglang.srt.distributed.device_communicators.pynccl.PyNcclCommunicator"
+
+# full class name -> opener(group, device, max_size) -> (communicator, check, call, capture).
 # check(x) is a reason to decline or None. call(x) returns the output tensor.
 # capture() is the context to enter around a graph capture.
+# Not here yet: aiter.ops.flydsl.quick_allreduce.FlyQuickAllReduce, which the tune
+# tables also name.
 BACKENDS = {
-    "sglang_custom": _open_custom_ar(
-        "sglang.srt.distributed.device_communicators.custom_all_reduce"
-    ),
-    "aiter_custom": _open_custom_ar("aiter.dist.device_communicators.custom_all_reduce"),
-    "sglang_quick": _open_sglang_quick,
-    "pynccl": _open_pynccl,
+    SGLANG_CUSTOM: _open_custom_ar(SGLANG_CUSTOM),
+    SGLANG_CUSTOM_V2: _open_custom_ar(SGLANG_CUSTOM_V2),
+    AITER_CUSTOM: _open_custom_ar(AITER_CUSTOM),
+    SGLANG_QUICK: _open_sglang_quick,
+    SGLANG_PYNCCL: _open_pynccl,
 }
 
 # The kernels of a scenario around the all-reduce: name -> factory(torch, dtype,
@@ -171,9 +191,13 @@ def load_scenario(path, size):
     """Read and check scenario.json. Exits with a message if it is wrong."""
     with open(path) as f:
         scenario = json.load(f)
-    allowed = {"n_iter", "collective", "pre-kernel", "inbetween-kernels"}
+    allowed = {"n_iter", "collective", "mode", "pre-kernel", "inbetween-kernels"}
     if not isinstance(scenario, dict) or set(scenario) - allowed:
         sys.exit(f"{path}: expected an object with the keys {sorted(allowed)}, got {scenario!r}")
+    mode = scenario.get("mode", "eager")
+    if mode not in MODES:
+        sys.exit(f"{path}: mode must be one of {list(MODES)}, got {mode!r}")
+    scenario["mode"] = mode
     n_iter = scenario.get("n_iter")
     if not isinstance(n_iter, int) or isinstance(n_iter, bool) or n_iter < 1:
         sys.exit(f"{path}: n_iter must be an integer of at least 1")
@@ -199,13 +223,6 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scenario", help="scenario.json, see the top of this file.")
     parser.add_argument("--size", type=int, help="Message size in bytes.")
     parser.add_argument(
-        "-n",
-        "--iters",
-        type=int,
-        default=100,
-        help="Timed sequences (eager) or graph replays (graph). Default 100.",
-    )
-    parser.add_argument(
         "--warmups",
         type=int,
         default=20,
@@ -217,7 +234,6 @@ def create_parser() -> argparse.ArgumentParser:
         default=10,
         help="Barrier across the ranks every this many sequences or replays. Default 10.",
     )
-    parser.add_argument("--graph", type=int, choices=(0, 1), default=0)
     parser.add_argument(
         "--distinct-inputs",
         type=int,
@@ -252,15 +268,16 @@ def main() -> None:
         return
     if not args.scenario or not args.size:
         sys.exit("--scenario and --size are required (or --list)")
-    if args.iters < 1 or args.warmups < 0 or args.sync_every < 1:
-        sys.exit("-n and --sync-every must be at least 1, --warmups 0 or more")
+    if args.warmups < 0 or args.sync_every < 1:
+        sys.exit("--sync-every must be at least 1, --warmups 0 or more")
     if args.size % ITEMSIZE:
         sys.exit(f"--size must be a multiple of {ITEMSIZE} bytes")
     scenario = load_scenario(args.scenario, args.size)
     collective, n_iter = scenario["collective"], scenario["n_iter"]
+    graph_mode = scenario["mode"] == "graph"
     if args.delay_us < 0:
         sys.exit("--delay-us must be 0 or more")
-    if args.delay_us and args.graph:
+    if args.delay_us and graph_mode:
         sys.exit("--delay-us works in eager mode only: a graph replays one fixed choice of late rank")
 
     import torch
@@ -279,7 +296,7 @@ def main() -> None:
         torch.cuda.synchronize()
         dist.barrier(group=group)
 
-    num_inputs = n_iter if args.graph and args.distinct_inputs else 1
+    num_inputs = n_iter if graph_mode and args.distinct_inputs else 1
     inputs = [
         torch.randn(args.size // ITEMSIZE, dtype=dtype, device=device)
         for _ in range(num_inputs)
@@ -323,11 +340,11 @@ def main() -> None:
                     "n_iter": n_iter,
                     "size": args.size,
                     "dtype": args.dtype,
-                    "iters": args.iters,
+                    "timed_sequences": TIMED_SEQUENCES,
                     "warmups": args.warmups,
                     "sync_every": args.sync_every,
-                    "graph": args.graph,
-                    "distinct_inputs": args.distinct_inputs if args.graph else 0,
+                    "mode": scenario["mode"],
+                    "distinct_inputs": args.distinct_inputs if graph_mode else 0,
                     "delay_us": args.delay_us,
                     "delay_seed": args.delay_seed,
                     "world_size": world_size,
@@ -402,8 +419,8 @@ def main() -> None:
 
     # Eager warm-up in both modes: it builds kernels and workspaces before any capture.
     run(args.warmups, lambda: sequence(before_collective))
-    if not args.graph:
-        run(args.iters, lambda: sequence(before_collective), record=True)
+    if not graph_mode:
+        run(TIMED_SEQUENCES, lambda: sequence(before_collective), record=True)
     else:
         graph = torch.cuda.CUDAGraph()
         stream = torch.cuda.Stream()
@@ -416,7 +433,7 @@ def main() -> None:
         # Registration agreed on the addresses but did not wait for the peers.
         barrier()
         run(args.warmups, graph.replay)
-        run(args.iters, graph.replay, record=True)
+        run(TIMED_SEQUENCES, graph.replay, record=True)
         del graph
 
     if rank == 0 and picks:
@@ -444,7 +461,7 @@ def main() -> None:
             json.dump(result, f, indent=2)
         print(
             "wall-clock (host): "
-            f"dispatch of one {'replay' if args.graph else 'sequence'} {result['dispatch_us_median']:.2f} us "
+            f"dispatch of one {'replay' if graph_mode else 'sequence'} {result['dispatch_us_median']:.2f} us "
             f"(slowest rank {result['dispatch_us_max']:.2f}); "
             f"wall per sequence {result['wall_us_per_sequence_median']:.2f} us "
             f"(slowest rank {result['wall_us_per_sequence_max']:.2f}), medians over ranks",

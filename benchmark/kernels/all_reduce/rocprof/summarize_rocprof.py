@@ -6,8 +6,8 @@
 OUT_DIR holds one ``*kernel_trace.csv`` per process (one per rank) and the
 ``run.json`` the worker wrote. The i-th all-reduce call of every rank is one
 logical all-reduce. A sequence of the scenario holds n_iter all-reduce calls, and
-every call of every timed sequence (or replay, in graph mode) counts, so -n
-sequences give n*n_iter timed calls. For each call, over the ranks:
+every call of the timed sequence (or replay, in graph mode) counts, so one run
+gives n_iter timed calls per rank. For each call, over the ranks:
 
   slowest_us         the longest kernel time of any rank. A rank that arrived
                      early waits for the others inside its kernel, so this
@@ -41,16 +41,19 @@ import statistics
 import sys
 from collections import Counter
 
-# The kernel names of each collective. Seen in traces: quickreduce::allreduce_...
-# for sglang_quick and cross_device_reduce_2stage for sglang_custom. aiter_custom
-# is assumed to name its kernels like sglang_custom (not verified). A pattern as
-# short as "reduce" would also match the mock at::native::reduce_kernel of a
-# scenario. PyNccl's names do not always say "reduce".
+# The kernel names of each collective, which is named by its full class name.
+# Seen in traces: quickreduce::allreduce_... for QuickAllReduce and
+# cross_device_reduce_2stage for SGLang's CustomAllreduce. The AITER CustomAllreduce
+# is assumed to name its kernels like SGLang's (not verified). CustomAllReduceV2
+# has no pattern yet, its kernel names were not seen, so it takes the fallback.
+# A pattern as short as "reduce" would also match the mock at::native::reduce_kernel
+# of a scenario, so pass --kernel-regex for a collective without a pattern.
+# PyNccl's names do not always say "reduce".
 DEFAULT_REGEX = {
-    "sglang_quick": r"(?i)quickreduce",
-    "sglang_custom": r"(?i)cross_device_reduce",
-    "aiter_custom": r"(?i)cross_device_reduce",
-    "pynccl": r"(?i)nccl",
+    "sglang.srt.distributed.device_communicators.quick_all_reduce.QuickAllReduce": r"(?i)quickreduce",
+    "sglang.srt.distributed.device_communicators.custom_all_reduce.CustomAllreduce": r"(?i)cross_device_reduce",
+    "aiter.dist.device_communicators.custom_all_reduce.CustomAllreduce": r"(?i)cross_device_reduce",
+    "sglang.srt.distributed.device_communicators.pynccl.PyNcclCommunicator": r"(?i)nccl",
 }
 FALLBACK_REGEX = r"(?i)reduce"
 
@@ -82,7 +85,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kernel-regex", help="Kernels that belong to the all-reduce. Default depends on the collective.")
     parser.add_argument("--ranks", type=int, help="Traces expected with the kernels. Default: world_size of run.json.")
     parser.add_argument("--warmups", type=int, help="Default: run.json.")
-    parser.add_argument("--iters", type=int, help="Default: run.json.")
+    parser.add_argument("--timed-sequences", type=int, help="Default: run.json.")
     parser.add_argument("--n-iter", type=int, help="All-reduce calls per sequence. Default: run.json.")
     parser.add_argument("--sync-every", type=int, help="Barrier interval of the worker, in sequences. Default: run.json.")
     parser.add_argument(
@@ -119,10 +122,10 @@ def main() -> None:
         with open(run_path) as f:
             run = json.load(f)
     warmups = args.warmups if args.warmups is not None else run.get("warmups")
-    iters = args.iters if args.iters is not None else run.get("iters")
+    iters = args.timed_sequences if args.timed_sequences is not None else run.get("timed_sequences")
     ranks = args.ranks or run.get("world_size")
     if warmups is None or iters is None or not ranks:
-        sys.exit("need run.json, or --warmups, --iters and --ranks")
+        sys.exit("need run.json, or --warmups, --timed-sequences and --ranks")
     sync_every = args.sync_every or run.get("sync_every")
     if sync_every is None and not args.keep_barrier_calls:
         sys.exit("need run.json or --sync-every to find the calls after a barrier, or --keep-barrier-calls")
@@ -140,7 +143,8 @@ def main() -> None:
             "See --list-kernels and --kernel-regex."
         )
 
-    graph = bool(run.get("graph", 0))
+    # run.json of the older worker has "graph": 0 or 1 instead of "mode".
+    graph = run.get("mode") == "graph" or bool(run.get("graph", 0))
     n_iter = args.n_iter or run.get("n_iter", 1)
     # Graph mode: eager warm-up sequences, then warm-up replays, then timed replays.
     skipped = (warmups + warmups if graph else warmups) * n_iter

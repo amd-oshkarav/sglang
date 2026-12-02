@@ -11,15 +11,14 @@ A pilot. One scenario at one size is run under `rocprofv3 --kernel-trace`, and t
 
 ```bash
 python3 rocprof_worker.py --list
-./run_rocprof.sh scenario.json 65536 200          # 8 GPUs, 200 timed sequences
-GRAPH=1 ./run_rocprof.sh scenario.json 65536 50   # 50 replays of the captured sequence
+./run_rocprof.sh scenario.json 65536              # 8 GPUs, one timed sequence
 NPROC=4 KERNEL_REGEX='cross_device_reduce' ./run_rocprof.sh other_scenario.json 1048576
 python3 summarize_rocprof.py /workspace/collectives/scenario_65536_<timestamp> --list-kernels
 ```
 
 Open the `*.pftrace` files under the output directory in <https://ui.perfetto.dev>.
 
-The output directory is `OUT_ROOT/SCENARIONAME_SIZE[_graph][_noprof]_TIMESTAMP`, where `SCENARIONAME` is the file name of the scenario without `.json`, and is printed as `results: ...` when the run starts. `OUT_ROOT` is `/workspace/collectives` when `/workspace` exists (in the debug container it is the home directory, so the results stay on the host after the node is gone) and `rocprof_out` otherwise. The time stamp means a rerun never deletes an earlier result. `OUT=...` sets the directory yourself, and then it is deleted first.
+The output directory is `OUT_ROOT/SCENARIONAME_SIZE[_noprof]_TIMESTAMP`, where `SCENARIONAME` is the file name of the scenario without `.json`, and is printed as `results: ...` when the run starts. `OUT_ROOT` is `/workspace/collectives` when `/workspace` exists (in the debug container it is the home directory, so the results stay on the host after the node is gone) and `rocprof_out` otherwise. The time stamp means a rerun never deletes an earlier result. `OUT=...` sets the directory yourself, and then it is deleted first.
 
 ## What the summary reports, per timed call, as a median
 
@@ -34,7 +33,7 @@ The first call after each barrier (every `--sync-every` sequences) is dropped, b
 - That `rocprofv3` follows the `torchrun` workers and writes one CSV per process, and that `--output-format csv pftrace` is accepted together.
 - The CSV column names. The reader looks for `Kernel_Name`, `Start_Timestamp` and `End_Timestamp` and says what it found if they differ.
 - That kernel timestamps of different processes are on one clock.
-- The kernel names. The default pattern is `reduce` (`nccl` for `pynccl`). Use `--list-kernels` and `--kernel-regex` when a backend's kernels do not match, or when it launches several kernels per call.
+- The kernel names. The default pattern depends on the collective, and is `reduce` when none is known. Use `--list-kernels` and `--kernel-regex` when a communicator's kernels do not match, or when it launches several kernels per call.
 - The communicator constructors on this branch, and AITER's, were read but not run.
 
 - In graph mode, that rocprofv3 traces the kernels a graph replay launches. If it does not, the summary stops with a count mismatch.
@@ -42,20 +41,27 @@ The first call after each barrier (every `--sync-every` sequences) is dropped, b
 ## Scenario
 
 ```json
-{"n_iter": 3, "collective": "sglang_quick",
+{"n_iter": 3, "collective": "<full class name>", "mode": "eager",
  "pre-kernel": "<x>", "inbetween-kernels": ["<A>", "<B>", "<Z>"]}
 ```
 
-The worker runs one sequence `<x> <coll> <A> <B> <Z> <coll> <A> <B> <Z> <coll>`: the pre-kernel once, then the collective `n_iter` times with the in-between kernels between every two of them. `-n` is the number of timed sequences, so a run has `-n * n_iter` timed all-reduces, and the summary reports each of them. `pre-kernel` and `inbetween-kernels` may be left out (`n_iter: 1` and nothing else is the old single all-reduce loop). The pre-kernel and the last in-between kernel are often the same kernel, and they are separate keys on purpose. Unknown keys and unknown names stop the run.
+The worker runs one sequence `<x> (<coll> <A> <B> <Z>)^(n_iter-1) <coll>`: the pre-kernel once, then the collective `n_iter` times with the in-between kernels between every two of them. An empty `inbetween-kernels` list gives `<x> <coll>^n_iter`. A run times one sequence after `--warmups` sequences, so it has `n_iter` timed all-reduces per rank, and the summary reports each of them. `pre-kernel` and `inbetween-kernels` may be left out or empty (`n_iter: 1` with nothing else is the single all-reduce loop). The pre-kernel and the last in-between kernel are often the same kernel, and they are separate keys on purpose. Unknown keys and unknown names stop the run.
 
-- `collective` is a backend name from `--list` (`sglang_custom`, `aiter_custom`, `sglang_quick`, `pynccl`). The message size stays on the command line (`--size`).
+- `collective` is the full class name of a communicator, module and class, as in the `backend` field of the tune tables (`ar-tune/allreduce_configs_*.json`). There are no short names. `--list` prints the supported ones:
+  - `sglang.srt.distributed.device_communicators.custom_all_reduce.CustomAllreduce` (the SGLang default on ROCm)
+  - `sglang.srt.distributed.device_communicators.custom_all_reduce_v2.CustomAllReduceV2` (opt-in on ROCm with `SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2=1`; the worker opens the class directly, so the variable does not matter here)
+  - `aiter.dist.device_communicators.custom_all_reduce.CustomAllreduce`
+  - `sglang.srt.distributed.device_communicators.quick_all_reduce.QuickAllReduce`
+  - `sglang.srt.distributed.device_communicators.pynccl.PyNcclCommunicator`
+
+  `aiter.ops.flydsl.quick_allreduce.FlyQuickAllReduce`, which the tune tables also name, is not supported yet. The message size stays on the command line (`--size`).
 - The kernels are the names from `--list`: `mlp_reduction_bf16_bf16_t11_n8192_m0e0_w0_s8_r8192_b1024` (a stand-in with the shape of the real kernel, not the real kernel) and `sleep_us_<N>`, a `torch.cuda._sleep` of N microseconds (a kernel of known duration). Every kernel reads the input tensor of the neighbouring collective. More names go into `KERNELS` in `rocprof_worker.py`.
-- The default kernel pattern of the summary is per collective (`quickreduce`, `cross_device_reduce`), because `reduce` would also match the stand-in kernel. The `aiter_custom` pattern is a guess, not seen in a trace.
+- The default kernel pattern of the summary is per collective (`quickreduce` for `QuickAllReduce`, `cross_device_reduce` for SGLang's `CustomAllreduce`), because `reduce` would also match the stand-in kernel. The pattern of AITER's `CustomAllreduce` is a guess, not seen in a trace. `CustomAllReduceV2` has no pattern, so use `KERNEL_REGEX` for it after `--list-kernels`.
 - Not verified: that `torch.cuda._sleep` exists in the ROCm build, that it can be captured in a graph, and that the trace records it.
 
 ## Graph mode
 
-`--graph 1` (`GRAPH=1`) warms up eagerly, captures one graph with one whole sequence inside the communicator's capture context, and replays it. Each collective of the sequence reads its own input tensor (`--distinct-inputs 1`, the default), as each layer of a decode graph has its own activations. Every replayed collective is one timed call in the summary.
+`"mode": "graph"` in the scenario (the default is `"eager"`; there is no command-line flag for it) warms up eagerly, captures one graph with one whole sequence inside the communicator's capture context, and replays it. Each collective of the sequence reads its own input tensor (`--distinct-inputs 1`, the default), as each layer of a decode graph has its own activations. Every replayed collective is one timed call in the summary.
 
 ## Late rank (`--delay-us`, eager mode only)
 
