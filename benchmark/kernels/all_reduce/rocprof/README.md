@@ -24,6 +24,8 @@ Open the `*.pftrace` files under the output directory in <https://ui.perfetto.de
 - `last_start_to_end_us`: the latest end of any rank minus the latest start of any rank, so without the wait. The two can come from different ranks.
 - `start_spread_us`: how far apart the ranks started the kernel.
 
+The first call after each barrier (every `--sync-every` calls) is dropped, because it absorbs the release skew of the barrier. `--keep-barrier-calls` keeps it. The summary line says how many calls were used and dropped.
+
 ## Not verified yet
 
 - That `rocprofv3` follows the `torchrun` workers and writes one CSV per process, and that `--output-format csv pftrace` is accepted together.
@@ -62,3 +64,7 @@ PROFILER=0 ./run_rocprof.sh sglang_custom 65536 200    # same torchrun, no profi
 ```
 
 Context kernels before the all-reduce are the next step.
+
+## TODO
+
+- Driver script, after the earlier tasks are cleaned up: loop over backends and sizes, interleave the backends and repeat each one, and catch exit code 3 (the backend declined the size).

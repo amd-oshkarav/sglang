@@ -19,6 +19,12 @@ ranks:
   start_spread_us    the last start minus the first start: how far apart the
                      ranks arrived.
 
+The first call after each barrier is dropped, because it absorbs the release
+skew of the barrier, which is not arrival skew of the workload. The worker
+makes a barrier every --sync-every calls (every --sync-every replays in graph
+mode, and then only the first call of that replay counts as first). Use
+--keep-barrier-calls to keep them.
+
 Each is reported as the median over the timed calls. Timestamps of different
 processes are assumed comparable, which holds on one node if rocprofv3 uses one
 clock for all of them. Not checked.
@@ -71,6 +77,12 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--warmups", type=int, help="Default: run.json.")
     parser.add_argument("--iters", type=int, help="Default: run.json.")
     parser.add_argument("--ingraph-calls", type=int, help="Graph mode. Default: run.json.")
+    parser.add_argument("--sync-every", type=int, help="Barrier interval of the worker. Default: run.json.")
+    parser.add_argument(
+        "--keep-barrier-calls",
+        action="store_true",
+        help="Keep the first call after each barrier. By default it is dropped.",
+    )
     parser.add_argument("--per-call", metavar="CSV", help="Write one row per timed call here.")
     return parser
 
@@ -104,6 +116,9 @@ def main() -> None:
     ranks = args.ranks or run.get("world_size")
     if warmups is None or iters is None or not ranks:
         sys.exit("need run.json, or --warmups, --iters and --ranks")
+    sync_every = args.sync_every or run.get("sync_every")
+    if sync_every is None and not args.keep_barrier_calls:
+        sys.exit("need run.json or --sync-every to find the calls after a barrier, or --keep-barrier-calls")
     regex = re.compile(args.kernel_regex or DEFAULT_REGEX.get(run.get("backend"), FALLBACK_REGEX))
 
     # One list of (start, end) per rank, in the order the kernels ran.
@@ -135,7 +150,13 @@ def main() -> None:
     per_call = counts[per_rank[0][0]] // calls
 
     rows = []
+    dropped = 0
+    # The first call after a barrier is the first call of every block.
+    block = None if args.keep_barrier_calls else sync_every * ingraph
     for call in range(skipped, calls):
+        if block and (call - skipped) % block == 0:
+            dropped += 1
+            continue
         spans = []
         for _, hits in per_rank:
             part = hits[call * per_call : (call + 1) * per_call]
@@ -151,6 +172,9 @@ def main() -> None:
             }
         )
 
+    if not rows:
+        sys.exit("every timed call is the first one after a barrier; use --keep-barrier-calls")
+
     if args.per_call:
         with open(args.per_call, "w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -160,7 +184,8 @@ def main() -> None:
     mode = f"graph, {ingraph} calls per replay" if graph else "eager"
     print(
         f"backend={run.get('backend', '?')} size={run.get('size', '?')}B ranks={ranks} "
-        f"mode={mode} timed calls={timed} (after {skipped} warm-up) "
+        f"mode={mode} timed calls={timed} (after {skipped} warm-up), "
+        f"{len(rows)} used after dropping {dropped} first-after-barrier calls, "
         f"kernels per call={per_call}"
     )
     print(f"{'microseconds':<22}{'median':>10}{'mean':>10}{'min':>10}{'max':>10}")
