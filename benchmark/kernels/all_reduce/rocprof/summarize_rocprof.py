@@ -12,8 +12,10 @@ ranks:
   slowest_us         the longest kernel time of any rank. A rank that arrived
                      early waits for the others inside its kernel, so this
                      includes the wait.
-  last_start_to_end  the last rank's end minus the last rank's start: the time
-                     from the moment every rank is in the kernel.
+  last_start_to_end  the latest end of any rank minus the latest start of any
+                     rank: the time from the moment every rank is in the kernel
+                     to the moment the last rank is done. The two can come from
+                     different ranks.
   start_spread_us    the last start minus the first start: how far apart the
                      ranks arrived.
 
