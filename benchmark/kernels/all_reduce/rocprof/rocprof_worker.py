@@ -28,7 +28,9 @@ import contextlib
 import importlib
 import json
 import os
+import statistics
 import sys
+import time
 
 DECLINED_EXIT = 3
 ITEMSIZE = 2  # bf16 and fp16
@@ -256,17 +258,41 @@ def main() -> None:
         if call(x) is None:
             raise RuntimeError(f"{args.backend} returned no output")
 
-    def run(count: int, once) -> None:
+    # Wall clock of the timed calls, on the host. It does not depend on rocprofv3,
+    # so the same numbers from a run with and without the profiler show what the
+    # profiler costs. dispatch_ns: host time of one once() (one call in eager mode,
+    # one replay in graph mode). block_ns_per_call: wall time per call of a block
+    # of --sync-every calls, from after the previous barrier to the end of the GPU
+    # sync, so the barrier itself is not in it.
+    wall = {"dispatch_ns": [], "block_ns_per_call": []}
+
+    def run(count: int, once, record: bool = False) -> None:
+        started = time.perf_counter_ns()
+        in_block = 0
         for i in range(count):
+            t0 = time.perf_counter_ns()
             once()
+            t1 = time.perf_counter_ns()
+            in_block += 1
+            if record:
+                wall["dispatch_ns"].append(t1 - t0)
             if (i + 1) % args.sync_every == 0:
+                torch.cuda.synchronize()
+                if record:
+                    wall["block_ns_per_call"].append((time.perf_counter_ns() - started) / in_block)
                 barrier()
+                started = time.perf_counter_ns()
+                in_block = 0
+        if in_block:
+            torch.cuda.synchronize()
+            if record:
+                wall["block_ns_per_call"].append((time.perf_counter_ns() - started) / in_block)
         barrier()
 
     # Eager warm-up in both modes: it builds kernels and workspaces before any capture.
     run(args.warmups, lambda: step(inputs[0]))
     if not args.graph:
-        run(args.iters, lambda: step(inputs[0]))
+        run(args.iters, lambda: step(inputs[0]), record=True)
     else:
         graph = torch.cuda.CUDAGraph()
         stream = torch.cuda.Stream()
@@ -280,8 +306,37 @@ def main() -> None:
         # Registration agreed on the addresses but did not wait for the peers.
         barrier()
         run(args.warmups, graph.replay)
-        run(args.iters, graph.replay)
+        run(args.iters, graph.replay, record=True)
         del graph
+
+    per_call = args.ingraph_calls if args.graph else 1
+    mine = {
+        "rank": rank,
+        "dispatch_us": statistics.median(wall["dispatch_ns"]) / 1000,
+        "wall_us_per_call": statistics.median(wall["block_ns_per_call"]) / 1000 / per_call,
+    }
+    gathered = [None] * world_size
+    dist.all_gather_object(gathered, mine, group=group)
+    if rank == 0:
+        dispatch = [g["dispatch_us"] for g in gathered]
+        per_call_wall = [g["wall_us_per_call"] for g in gathered]
+        result = {
+            "dispatch_us_median": statistics.median(dispatch),
+            "dispatch_us_max": max(dispatch),
+            "wall_us_per_call_median": statistics.median(per_call_wall),
+            "wall_us_per_call_max": max(per_call_wall),
+            "per_rank": gathered,
+        }
+        with open(os.path.join(args.out_dir, "wallclock.json"), "w") as f:
+            json.dump(result, f, indent=2)
+        print(
+            "wall-clock (host): "
+            f"dispatch of one {'replay' if args.graph else 'call'} {result['dispatch_us_median']:.2f} us "
+            f"(slowest rank {result['dispatch_us_max']:.2f}); "
+            f"wall per all-reduce {result['wall_us_per_call_median']:.2f} us "
+            f"(slowest rank {result['wall_us_per_call_max']:.2f}), medians over ranks",
+            flush=True,
+        )
     close(comm)
     barrier()
     dist.destroy_process_group()

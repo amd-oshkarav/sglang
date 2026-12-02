@@ -7,7 +7,9 @@
 # Environment: NPROC (8), WARMUPS (20), SYNC_EVERY (10), OUT (rocprof_out/BACKEND_SIZE[_graph]),
 #              GRAPH (0), INGRAPH_CALLS (10), DISTINCT_INPUTS (1),
 #              PRE_KERNEL (one kernel before each all-reduce, see rocprof_worker.py --help),
-#              KERNEL_REGEX (passed to the summary).
+#              KERNEL_REGEX (passed to the summary),
+#              PROFILER (1; 0 runs the same torchrun without rocprofv3, to compare the
+#              wall-clock line of the worker with and without the profiler).
 # Exit codes: 0 done, 3 the backend declined the size (no results), else a failure.
 set -u
 
@@ -20,19 +22,23 @@ SYNC_EVERY=${SYNC_EVERY:-10}
 GRAPH=${GRAPH:-0}
 INGRAPH_CALLS=${INGRAPH_CALLS:-10}
 DISTINCT_INPUTS=${DISTINCT_INPUTS:-1}
+PROFILER=${PROFILER:-1}
 HERE=$(cd "$(dirname "$0")" && pwd)
-if [[ "$GRAPH" == 1 ]]; then
-  OUT=${OUT:-rocprof_out/${BACKEND}_${SIZE}_graph}
-else
-  OUT=${OUT:-rocprof_out/${BACKEND}_${SIZE}}
-fi
+SUFFIX=""
+[[ "$GRAPH" == 1 ]] && SUFFIX="_graph"
+[[ "$PROFILER" != 1 ]] && SUFFIX="${SUFFIX}_noprof"
+OUT=${OUT:-rocprof_out/${BACKEND}_${SIZE}${SUFFIX}}
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
 # One process per GPU, all under the profiler: rocprofv3 writes one
 # *kernel_trace.csv per process. csv is for the summary, pftrace for Perfetto.
-rocprofv3 --kernel-trace --output-format csv pftrace --output-directory "$OUT" -- \
+PROF=()
+if [[ "$PROFILER" == 1 ]]; then
+  PROF=(rocprofv3 --kernel-trace --output-format csv pftrace --output-directory "$OUT" --)
+fi
+"${PROF[@]}" \
   torchrun --nproc_per_node="$NPROC" "$HERE/rocprof_worker.py" \
     --backend "$BACKEND" --size "$SIZE" -n "$ITERS" \
     --warmups "$WARMUPS" --sync-every "$SYNC_EVERY" --out-dir "$OUT" \
@@ -48,6 +54,11 @@ fi
 if (( status != 0 )); then
   echo "failed with exit code $status, see $OUT/worker.log" >&2
   exit "$status"
+fi
+
+if [[ "$PROFILER" != 1 ]]; then
+  echo "no profiler: the wall-clock line above and $OUT/wallclock.json are the result"
+  exit 0
 fi
 
 python3 "$HERE/summarize_rocprof.py" "$OUT" ${KERNEL_REGEX:+--kernel-regex "$KERNEL_REGEX"} \

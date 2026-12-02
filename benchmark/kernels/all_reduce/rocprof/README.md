@@ -38,4 +38,18 @@ Open the `*.pftrace` files under the output directory in <https://ui.perfetto.de
 
 `--graph 1` (`GRAPH=1`) warms up eagerly, captures one graph of `--ingraph-calls` all-reduces back to back inside the communicator's capture context, and replays it. Each captured call reads its own input tensor (`--distinct-inputs 1`, the default), as each layer of a decode graph has its own activations. Every replayed call is one timed call in the summary.
 
+## Wall clock, with and without the profiler
+
+The worker also times the timed calls on the host and prints one line, and writes `wallclock.json`:
+
+- `dispatch`: host time of one call (one replay in graph mode).
+- `wall per all-reduce`: wall time per all-reduce of a block of `--sync-every` calls, up to the GPU sync. The barrier between blocks is not in it.
+
+With `--pre-kernel`, both include the pre-kernel. These numbers do not depend on rocprofv3, so the same run with and without the profiler shows what the profiler costs:
+
+```bash
+./run_rocprof.sh sglang_custom 65536 200               # with rocprofv3
+PROFILER=0 ./run_rocprof.sh sglang_custom 65536 200    # same torchrun, no profiler, output in ..._noprof
+```
+
 Context kernels before the all-reduce are the next step.
