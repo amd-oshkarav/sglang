@@ -1,19 +1,20 @@
-# collector_261204_qwen_4_parsers
+# collector_261204_qwen_4_reasoning
 
-The ROCm MI35x image of the Qwen4 cookbook, plus the qwen4 reasoning and tool-call parsers of [sglang#55182](https://github.com/sgl-project/sglang/pull/55182). This image runs `Qwen/Qwen4-35B-A3B-FP8` on MI355X.
+The ROCm MI35x image of the Qwen4 cookbook, plus the qwen4 reasoning and tool-call parsers of [sglang#55182](https://github.com/sgl-project/sglang/pull/55182), plus the qwen4 `skip_special_tokens` case of `serving_chat.py` from the same PR. This image runs `Qwen/Qwen4-35B-A3B-FP8` on MI355X.
 
 | Item | Value |
 | --- | --- |
-| Image | `amdsiloai/sglang-private:collector_261204_qwen_4_parsers@sha256:b217a38290e1844e974c8fce8b86a0ae81a72a0a4f2aa747597a42b52c2264ee` |
+| Image | `amdsiloai/sglang-private:collector_261204_qwen_4_reasoning@sha256:DIGEST` |
+| Replaces | `amdsiloai/sglang-private:collector_261204_qwen_4_parsers@sha256:b217a38290e1844e974c8fce8b86a0ae81a72a0a4f2aa747597a42b52c2264ee` (branch [`collector_261204_qwen_4_parsers`](https://github.com/amd-oshkarav/sglang/tree/collector_261204_qwen_4_parsers)). In that image, chat `content` is empty, and the full answer is in `reasoning_content`. |
 | Base image | `lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-Qwen4@sha256:13d190d037b72a0e85e65f80b2b2ae81c0d54419338900186432be0bb85c7642` |
-| Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt), [`pr55182_parsers.patch`](collector/pr55182_parsers.patch) |
+| Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt), [`pr55182_parsers.patch`](collector/pr55182_parsers.patch), [`pr55182_skip_special_tokens.patch`](collector/pr55182_skip_special_tokens.patch) |
 | Runs | ITT YAMLs [`mi355_mtp.yaml`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/blob/6c328249cf7f77be44aaa861da3216df279910d3/qwen4/Qwen4-35B-A3B-FP8/bringup_261204/mi355_mtp.yaml) and the other `mi355_*` YAMLs in that folder. MLflow experiments `/oob--qwen--Qwen4-35B-A3B-FP8--mtp` and `/oob--qwen--Qwen4-35B-A3B-FP8`. |
 
 ## Versions
 
 | Part | Version | Source | Change against the base image |
 | --- | --- | --- | --- |
-| SGLang | `0.5.23.dev20261122+g4cbe4cbf43`: perf branch `perf/qwen4-35b-a3b-sglang` (`0cdd6a3566`, not public) on main `4cbe4cbf43` (2026-11-22) | base image | 1 patch, section "SGLang" |
+| SGLang | `0.5.23.dev20261122+g4cbe4cbf43`: perf branch `perf/qwen4-35b-a3b-sglang` (`0cdd6a3566`, not public) on main `4cbe4cbf43` (2026-11-22) | base image | 2 patches, section "SGLang" |
 | sglang-kernel | 0.4.11 | base image | none |
 | AITER | `581579ab5` (amd-aiter 0.1.29.dev156) | base image | none |
 | FlyDSL | 0.4.2 | base image | none |
@@ -24,16 +25,17 @@ The ROCm MI35x image of the Qwen4 cookbook, plus the qwen4 reasoning and tool-ca
 
 ## SGLang
 
-The SGLang of the base image is a non-public perf-branch build. Thus the Dockerfile does not check out this branch. It applies [`pr55182_parsers.patch`](collector/pr55182_parsers.patch) to `/sgl-workspace/sglang` of the base image. The patch is the diff of the branch commit against `4cbe4cbf43`. The build checks that the 7 patched files of the base image are the `4cbe4cbf43` blobs.
+The SGLang of the base image is a non-public perf-branch build. Thus the Dockerfile does not check out this branch. It applies the 2 patches to `/sgl-workspace/sglang` of the base image. Each patch is the diff of one branch commit. The build checks that the 8 patched files of the base image are the `4cbe4cbf43` blobs.
 
 | Commit | PR | PR head used | Change | Port | State on main (2026-12-04) |
 | --- | --- | --- | --- | --- | --- |
 | `f7cd8fbd49` | [sglang#55182](https://github.com/sgl-project/sglang/pull/55182) | `b69214f35e` | qwen4 reasoning parser, qwen4 tool-call detector, Qwen4 template detection | partial (`python/sglang/srt/function_call`, `python/sglang/srt/parser`) | open |
+| `a1291c1c4a` | [sglang#55182](https://github.com/sgl-project/sglang/pull/55182) | `b69214f35e` | `skip_special_tokens=False` when the reasoning parser is `qwen4`. `</think>` is a special token. Without this change the detokenizer removes it, the qwen4 reasoning parser puts the full answer into `reasoning_content`, and `content` is empty. GPQA and chat GSM8K then score 0. | partial (the `qwen4` case of `_patch_reasoning_skip_special_tokens` in `serving_chat.py`) | open |
 
 Not ported from [sglang#55182](https://github.com/sgl-project/sglang/pull/55182):
 
 - The model, config, attention, QSA, GDN and KV-cache changes. The base image has its own Qwen4 model code from the perf branch (`Qwen4ExpForConditionalGeneration`, `qwen4_exp_mtp`). These parts of the PR do not apply to it.
-- The OpenAI serving changes (`serving_chat.py`, `protocol.py`, `serving_responses.py`): the Qwen4 `reasoning_effort` tiers, `enable_thinking` and `preserve_thinking`, `skip_special_tokens=False` for `Qwen4Tokenizer`, and the error for an unparsed tool call. The diff conflicts with `4cbe4cbf43`. The server check below passes without these changes.
+- The other OpenAI serving changes (`serving_chat.py`, `protocol.py`, `serving_responses.py`): the Qwen4 `reasoning_effort` tiers, `enable_thinking` and `preserve_thinking`, the `Qwen4Tokenizer` case of `_process_messages`, and the error for an unparsed tool call. The full diff conflicts with `4cbe4cbf43`.
 - FP4 compressed KV, NVFP4 MoE scales and paged experts: our arms do not use them.
 
 ## Server
@@ -46,8 +48,8 @@ Not ported from [sglang#55182](https://github.com/sgl-project/sglang/pull/55182)
 ## Build again
 
 ```bash
-git clone --depth 1 --branch collector_261204_qwen_4_parsers https://github.com/amd-oshkarav/sglang.git && cd sglang
-docker build --network=host -t amdsiloai/sglang-private:collector_261204_qwen_4_parsers collector/
+git clone --depth 1 --branch collector_261204_qwen_4_reasoning https://github.com/amd-oshkarav/sglang.git && cd sglang
+docker build --network=host -t amdsiloai/sglang-private:collector_261204_qwen_4_reasoning collector/
 ```
 
 ## Warnings
