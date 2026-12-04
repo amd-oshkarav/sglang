@@ -4,7 +4,7 @@ The ROCm MI35x image of the Qwen4 cookbook, plus the qwen4 reasoning and tool-ca
 
 | Item | Value |
 | --- | --- |
-| Image | `amdsiloai/sglang-private:collector_261204_qwen_4_reasoning@sha256:DIGEST` |
+| Image | `amdsiloai/sglang-private:collector_261204_qwen_4_reasoning@sha256:72e0dc26d8f394acf60d52d1cde0ae04639584c8b88b4b474f6754ae74034a94` |
 | Replaces | `amdsiloai/sglang-private:collector_261204_qwen_4_parsers@sha256:b217a38290e1844e974c8fce8b86a0ae81a72a0a4f2aa747597a42b52c2264ee` (branch [`collector_261204_qwen_4_parsers`](https://github.com/amd-oshkarav/sglang/tree/collector_261204_qwen_4_parsers)). In that image, chat `content` is empty, and the full answer is in `reasoning_content`. |
 | Base image | `lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-Qwen4@sha256:13d190d037b72a0e85e65f80b2b2ae81c0d54419338900186432be0bb85c7642` |
 | Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt), [`pr55182_parsers.patch`](collector/pr55182_parsers.patch), [`pr55182_skip_special_tokens.patch`](collector/pr55182_skip_special_tokens.patch) |
@@ -41,9 +41,10 @@ Not ported from [sglang#55182](https://github.com/sgl-project/sglang/pull/55182)
 ## Server
 
 - Flags: `--reasoning-parser qwen4 --tool-call-parser qwen4`, and the cookbook MI355X recipe in the ITT YAMLs.
-- Check (`server_check.sh` in the YAML folder, job 383346 on `crsuse2-m2m-v3-211`, 1 GPU):
+- Check (`server_check.sh` in the YAML folder, job 384446 on `crsuse2-m2m-v3-212`, 1 GPU):
   - The `mi355_mtp` and `mi355_nomtp` servers start and capture decode graphs from bs 1 to 256.
   - One chat request with a tool and thinking on returns `reasoning_content` and the tool call `get_weather({"city": "Helsinki"})`.
+  - The plain question "What is 17*23? Answer with the number." (temperature 0) returns `content` "391" on both servers. The image `collector_261204_qwen_4_parsers` returned `content` "" for it.
 
 ## Build again
 
