@@ -3441,6 +3441,9 @@ class OpenAIServingChat(OpenAIServingBase):
             request.skip_special_tokens = False
         if self.reasoning_parser == "xing4_0":
             request.skip_special_tokens = False
+        if self.reasoning_parser == "qwen4":
+            # </think> is a special token in Qwen4's tokenizer-compat/ tokenizer.
+            request.skip_special_tokens = False
 
         if (
             self.reasoning_parser in ["mistral"]
