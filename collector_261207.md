@@ -1,0 +1,53 @@
+# collector_261207
+
+The ROCm MI35x image of the Qwen4 cookbook, rebuilt on SGLang main of 2026-12-07 and AITER main of 2026-12-07, plus the qwen4 reasoning and tool-call parsers of [sglang#55182](https://github.com/sgl-project/sglang/pull/55182). This image runs `Qwen/Qwen4-35B-A3B-FP8` on MI355X. It replaces [`collector_261204_qwen_4_parsers`](https://github.com/amd-oshkarav/sglang/tree/collector_261204_qwen_4_parsers).
+
+| Item | Value |
+| --- | --- |
+| Image | `amdsiloai/sglang-private:collector_261207`. **Not built or pushed yet.** Pin the digest here and in the ITT YAMLs after the push. |
+| Base image | `lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-Qwen4@sha256:13d190d037b72a0e85e65f80b2b2ae81c0d54419338900186432be0bb85c7642` |
+| Build files | [`collector/Dockerfile`](collector/Dockerfile), [`collector/Dockerfile.dockerignore`](collector/Dockerfile.dockerignore) |
+| Runs | ITT YAMLs in `docs/examples/qwen4/` of inference-testing: `qwen4_35b_a3b_fp8.yaml`, `qwen4_35b_a3b_fp8_tap.yaml`, `qwen4_35b_a3b_fp8_profile.yaml`. |
+
+## Versions
+
+| Part | Version | Source | Change against the base image |
+| --- | --- | --- | --- |
+| SGLang | main [`ed38c9bb8b`](https://github.com/sgl-project/sglang/commit/ed38c9bb8bee73240f86fadb3f87cc0fd90c024c) (2026-12-07) plus 1 commit, `0.5.23.dev20261207+ged38c9bb8b.collector261207` | this branch | replaced. The base has the non-public perf branch `perf/qwen4-35b-a3b-sglang` on main `4cbe4cbf43` (2026-11-22) |
+| sglang-kernel | main pins 0.4.11, as the base image has | rebuilt from this checkout | rebuilt. The version of the built wheel is not checked yet |
+| AITER | [`5353593cde`](https://github.com/ROCm/aiter/commit/5353593cdee90bde640dac11c358ada6575747f2) (main, 2026-12-07 08:52 UTC) | built in the Dockerfile | replaced, base has `581579ab5` |
+| FlyDSL | 0.5.5 (`requirements.txt` of that AITER) | pip | upgraded from 0.4.2 |
+| xgrammar | 0.2.9 (the pin of main) | pip | upgraded from 0.2.7 |
+| torch, torchvision, torchaudio, Triton, ROCm | as in the base image | base image | none. The Dockerfile pins them with a constraint file |
+
+## SGLang
+
+Main already has the Qwen4 model code (`qwen4_exp.py`, `qwen4_exp_mtp.py`, the QSA indexer and the Qwen4 kernels). It still has no qwen4 parsers. The branch is main plus one commit:
+
+| Commit | PR | PR head used | Change | Port |
+| --- | --- | --- | --- | --- |
+| `46e724ce90` | [sglang#55182](https://github.com/sgl-project/sglang/pull/55182) | `b69214f35e` | qwen4 reasoning parser, qwen4 tool-call detector, Qwen4 template detection | partial (`python/sglang/srt/function_call`, `python/sglang/srt/parser`). Cherry-pick of `collector_261204_qwen_4_parsers` `f7cd8fbd49`, applied without a conflict |
+
+What was not ported is the same as for `collector_261204_qwen_4_parsers`: the model, config, attention, QSA, GDN and KV-cache changes, the OpenAI serving changes (the `reasoning_effort` tiers, `enable_thinking` and `preserve_thinking`), and the FP4 compressed KV, NVFP4 MoE scales and paged experts.
+
+`collector_261204_qwen_4_parsers` patched the SGLang of the base image (`collector/pr55182_parsers.patch`). This branch does not patch: the Dockerfile installs this checkout over the SGLang of the base image, following `docker/rocm.Dockerfile` (stage `gfx950-rocm1000`).
+
+## Server
+
+- Flags: `--reasoning-parser qwen4 --tool-call-parser qwen4` select the parsers. The other flags of the ITT YAMLs (`--linear-attn-verify-backend`, `--cuda-graph-config`, `--model-loader-extra-config`, the EAGLE flags) and their environment variables are all still known to main.
+
+## Build
+
+```bash
+git clone --branch collector_261207 https://github.com/amd-oshkarav/sglang.git && cd sglang
+docker build --network=host -f collector/Dockerfile -t amdsiloai/sglang-private:collector_261207 .
+```
+
+The build context is the SGLang source of the image, so build from a clean clone. The AITER prebuild takes a long time. `--build-arg BUILD_AITER_ALL=0` skips it and compiles kernels on first use. The Dockerfile ends with checks (torch stack unchanged, no CUDA wheels, the AITER commit, the FlyDSL version AITER asks for, the SGLang version, and the qwen4 parsers accepted by the server arguments) and writes `/sgl-workspace/pip_freeze.txt` and `/etc/sglang-build/manifest.txt`.
+
+## Warnings
+
+- **The image was not built or run.** The Dockerfile passed a syntax check of its shell steps only. Build it, run the server check (one chat request with a tool and thinking on) and commit the `pip_freeze.txt` from the image before using it.
+- Main replaces the perf branch of the base image. Qwen4 changes that live only on that non-public branch are not in this image, so throughput and accuracy can differ from `collector_261204_qwen_4_parsers`. Compare against that image before trusting numbers.
+- The base image has Triton `3.8.0+git4cff872c`. Main builds its ROCm 10 image with a newer Triton override (`3.8.0+git669b31ac`, a fix for NaNs in an AITER fp4 GEMM, ROCm/aiter#7595). This image keeps the base Triton. The FP8 model is not expected to hit that kernel, which was not checked.
+- Same as for `collector_261204_qwen_4_parsers`: the `reasoning_effort` and `enable_thinking` mapping of [sglang#55182](https://github.com/sgl-project/sglang/pull/55182) is not in the image, and offline the processor loader of SGLang needs `refs/main` in the HF cache.
