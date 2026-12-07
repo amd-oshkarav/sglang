@@ -123,6 +123,8 @@ fastokens = [
 ]
 
 # Monokernels for gfx950 (--enable-amd-monokernel); the ROCm image checks out this pin too.
+# collector_261207: not part of srt_hip or srt_hip_rocm724, as in collector_261204_qwen_4_parsers; install it by
+# name when a run sets --enable-amd-monokernel.
 monokernels_hip = [
   "sgl-amd-mono @ git+https://github.com/sgl-project/sgl-amd-mono.git@f7dbb64e7a3bb5b5d5f5d5b59a9910a82ad17daa",
 ]
@@ -134,7 +136,6 @@ monokernels_hip = [
 # in its compressed-tensors and torch pins. A dependency added here has to be
 # added there too; nothing enforces that.
 srt_hip = [
-  "sglang[monokernels_hip]",
   "sglang[runtime_common]",
   "torch",
   "petit_kernel==0.0.2",
@@ -147,7 +148,6 @@ srt_hip_rocm724 = [
   # torch<2.11, while 0.16.0 supports torch>=2.10.
   "compressed-tensors==0.16.0",
   "petit_kernel==0.0.2",
-  "sglang[monokernels_hip]",
   "sglang[runtime_common]",
   "torch==2.11.0",
   "wave-lang==3.8.2",

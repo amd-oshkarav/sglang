@@ -21,6 +21,7 @@ The versions of the base image were not read for this base. Read them from `pip_
 | FlyDSL | the version in `requirements.txt` of that AITER (0.5.5 on this commit), checked by the Dockerfile | pip | may change |
 | xgrammar | the pin of main | pip | may change |
 | torch, torchvision, torchaudio, Triton, apache-tvm-ffi, ROCm | as in the base image | base image | none. The Dockerfile pins them with a constraint file (ROCm is not touched) |
+| sgl-amd-mono (monokernels) | not installed by the extras | - | `srt_hip` and `srt_hip_rocm724` no longer pull `sglang[monokernels_hip]` |
 
 ## SGLang
 
@@ -31,6 +32,8 @@ Main already has the Qwen4 model code (`qwen4_exp.py`, `qwen4_exp_mtp.py`, the Q
 | `46e724ce90` | [sglang#55182](https://github.com/sgl-project/sglang/pull/55182) | `b69214f35e` | qwen4 reasoning parser, qwen4 tool-call detector, Qwen4 template detection | partial (`python/sglang/srt/function_call`, `python/sglang/srt/parser`). Cherry-pick of `collector_261204_qwen_4_parsers` `f7cd8fbd49`, applied without a conflict |
 
 What was not ported is the same as for `collector_261204_qwen_4_parsers`: the model, config, attention, QSA, GDN and KV-cache changes, the OpenAI serving changes (the `reasoning_effort` tiers, `enable_thinking` and `preserve_thinking`), and the FP4 compressed KV, NVFP4 MoE scales and paged experts.
+
+Monokernels are left out, as in `collector_261204_qwen_4_parsers`: `python/pyproject_other.toml` no longer lists `sglang[monokernels_hip]` in `srt_hip` and `srt_hip_rocm724`, so `sglang[all_hip_rocm724]` does not install `sgl-amd-mono`. The `monokernels_hip` extra is still defined; install it by name for a run with `--enable-amd-monokernel`. The ITT YAMLs do not set that flag.
 
 `collector_261204_qwen_4_parsers` patched the SGLang of its base image (`collector/pr55182_parsers.patch`). This branch does not patch: the Dockerfile installs this checkout over the SGLang of the base image, following `docker/rocm.Dockerfile` (stage `gfx950-rocm1000`).
 
