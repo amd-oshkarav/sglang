@@ -1,17 +1,17 @@
-# collector_261207: the lmsysorg -Qwen4 ROCm MI35x image with SGLang main of 2026-12-07 (ed38c9bb8b) plus the qwen4
+# collector_261207: lmsysorg/sglang:v1.0.0-rocm10-mi35x with SGLang main of 2026-12-07 (ed38c9bb8b) plus the qwen4
 # reasoning and tool-call parsers of sgl-project/sglang#55182, and AITER main of 2026-12-07 (5353593cde).
 #
-# The base image ships a non-public perf-branch SGLang (main 4cbe4cbf43 of 2026-11-22) and AITER 581579ab5. This file
-# replaces both. The steps follow docker/rocm.Dockerfile (stage gfx950-rocm1000): AITER is cloned and built at
-# AITER_COMMIT, sglang-kernel is rebuilt from this checkout, and SGLang is installed from this checkout with the torch
-# stack pinned to what the base image already has.
+# This file replaces the SGLang and the AITER of the base image. The steps follow docker/rocm.Dockerfile (stage
+# gfx950-rocm1000): AITER is cloned and built at AITER_COMMIT, sglang-kernel is rebuilt from this checkout, and SGLang
+# is installed from this checkout with torch, triton and apache-tvm-ffi pinned to what the base image already has
+# (the tvm pin keeps tilelang working: it must match the tvm that tilelang was built against in the base image).
 #
 # Build from the root of a clean clone of this branch (the checkout is the SGLang source of the image):
 #   docker build --network=host -f collector/Dockerfile -t amdsiloai/sglang-private:collector_261207 .
 # The AITER prebuild of all kernels (BUILD_AITER_ALL=1) takes a long time. --build-arg BUILD_AITER_ALL=0 builds the
 # kernels on first use instead.
 
-ARG BASE_IMAGE=lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-Qwen4@sha256:13d190d037b72a0e85e65f80b2b2ae81c0d54419338900186432be0bb85c7642
+ARG BASE_IMAGE=lmsysorg/sglang:v1.0.0-rocm10-mi35x
 
 # The checkout of this branch, used as the SGLang source.
 FROM scratch AS local_src
@@ -35,9 +35,9 @@ LABEL ai.amd.base_image="${BASE_IMAGE}" ai.amd.sglang="${SGLANG_MAIN} + qwen4 pa
 SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
 WORKDIR /sgl-workspace
 
-# Constraint file: the torch stack of the base image must survive the AITER and SGLang installs. torchcodec and the
-# like are left out on purpose, SGLang main pins its own.
-RUN pip list --format=freeze | grep -E '^(torch|torchvision|torchaudio|triton)==' | tee /tmp/constraints.txt
+# Constraint file: the torch stack and apache-tvm-ffi of the base image must survive the AITER and SGLang installs.
+# torchcodec and the like are left out on purpose, SGLang main pins its own.
+RUN pip list --format=freeze | grep -E '^(torch|torchvision|torchaudio|triton|apache-tvm-ffi)==' | tee /tmp/constraints.txt
 
 # AITER, built at AITER_COMMIT. Compiled against the Triton of the base image.
 # The two patches are those of docker/rocm.Dockerfile: the fp4 indexer needs functools.cache, and torch 2.11 Dynamo may
@@ -99,10 +99,10 @@ RUN cd /sgl-workspace/sglang; \
       -e "python[${SGLANG_EXTRAS}]"; \
     python -m pip cache purge
 
-# Checks: the torch stack is unchanged, no CUDA wheels came in, AITER, FlyDSL (the version AITER requires) and SGLang
-# are the requested ones, and the qwen4 parsers load and are accepted by the server arguments. pip check is only
+# Checks: the pinned packages are unchanged, no CUDA wheels came in, AITER, FlyDSL (the version AITER requires) and
+# SGLang are the requested ones, and the qwen4 parsers load and are accepted by the server arguments. pip check is only
 # printed: the base image may carry conflicts of its own.
-RUN pip list --format=freeze | grep -E '^(torch|torchvision|torchaudio|triton)==' | diff - /tmp/constraints.txt; \
+RUN pip list --format=freeze | grep -E '^(torch|torchvision|torchaudio|triton|apache-tvm-ffi)==' | diff - /tmp/constraints.txt; \
     if pip list --format=freeze | grep -Eq '^nvidia-.*-cu[0-9]+'; then echo "CUDA wheels in a ROCm image"; exit 1; fi; \
     pip check || true; \
     cd /tmp; \
