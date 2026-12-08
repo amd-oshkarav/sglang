@@ -27,6 +27,14 @@ import triton.language as tl
 # every CTA recomputes (it grows with M * topk) costs more than the launches it saves
 MAX_TOKENS = 1024
 MAX_QUANT_TOKENS = 768
+# (experts, top-k, hidden) -> largest M the one launch takes: MiniMax-M3.1 (128 experts,
+# top-4) and Qwen4-35B-A3B, with (256 + 1, top-8 + 1) and without its fused shared expert
+QWEN4_MAX_TOKENS = 256
+_SHAPE_MAX_TOKENS = {
+    (128, 4, 6144): MAX_TOKENS,
+    (257, 9, 2048): QWEN4_MAX_TOKENS,
+    (256, 8, 2048): QWEN4_MAX_TOKENS,
+}
 _EXPERTS_PER_CTA = 16
 _BUF_BLOCK = 4096
 
@@ -102,7 +110,9 @@ def _moe_sort_quant_kernel(
     num_tok_cta,
     stride_x,
     TOPK: tl.constexpr,
+    TOPK_POW2: tl.constexpr,
     E: tl.constexpr,
+    E_POW2: tl.constexpr,
     BM: tl.constexpr,
     TB: tl.constexpr,  # tokens per token CTA
     E_PER: tl.constexpr,  # experts per expert CTA
@@ -114,7 +124,7 @@ def _moe_sort_quant_kernel(
     BUF_BLOCK: tl.constexpr,
 ):
     pid = tl.program_id(0)
-    NUM_E_CTA: tl.constexpr = E // E_PER
+    NUM_E_CTA: tl.constexpr = (E + E_PER - 1) // E_PER
     if pid >= num_tok_cta + NUM_E_CTA:
         offs = (pid - num_tok_cta - NUM_E_CTA) * BUF_BLOCK + tl.arange(0, BUF_BLOCK)
         tl.store(
@@ -133,28 +143,33 @@ def _moe_sort_quant_kernel(
 
     P = M * TOPK
     p0 = tl.where(is_tok, pid * TB * TOPK, 0)
-    offs_e = tl.arange(0, E)
-    hist = tl.zeros((E,), tl.int32)
-    before = tl.zeros((E,), tl.int32)  # pairs of each expert ahead of this CTA's
+    # bins past E stay empty, so a non-power-of-two E (a fused shared expert) pads freely
+    offs_e = tl.arange(0, E_POW2)
+    hist = tl.zeros((E_POW2,), tl.int32)
+    before = tl.zeros((E_POW2,), tl.int32)  # pairs of each expert ahead of this CTA's
     for c in range(0, P, HCHUNK):
         offs = c + tl.arange(0, HCHUNK)
         e = tl.load(topk_ids_ptr + offs, mask=offs < P, other=0)
         # an id outside [0, E), such as a padded row's -1, routes nowhere
         m = (offs < P) & (e >= 0) & (e < E)
         e = tl.where(m, e, 0)
-        h = tl.histogram(e, E, mask=m)
+        h = tl.histogram(e, E_POW2, mask=m)
         hist += h
         if c + HCHUNK <= p0:
             before += h
         elif c < p0:
-            before += tl.histogram(e, E, mask=m & (offs < p0))
+            before += tl.histogram(e, E_POW2, mask=m & (offs < p0))
     blocks = (hist + BM - 1) // BM
     bb = tl.cumsum(blocks, 0) - blocks  # blocks of smaller experts
 
     if is_tok:
-        offs_q = p0 + tl.arange(0, TB * TOPK)
-        eq = tl.load(topk_ids_ptr + offs_q, mask=offs_q < P, other=E)
-        mq = (offs_q < P) & (eq >= 0) & (eq < E)
+        # lanes are [TB, TOPK_POW2]; the slots past TOPK load nothing
+        lane = tl.arange(0, TB * TOPK_POW2)
+        slot = lane % TOPK_POW2
+        offs_q = p0 + (lane // TOPK_POW2) * TOPK + slot
+        lq = (slot < TOPK) & (offs_q < P)
+        eq = tl.load(topk_ids_ptr + offs_q, mask=lq, other=E)
+        mq = lq & (eq >= 0) & (eq < E)
         eq = tl.where(mq, eq, E)
         wq = tl.load(topk_w_ptr + offs_q, mask=mq, other=0.0)
         # aiter's order within an expert is the pair order: rank among earlier pairs
@@ -169,7 +184,7 @@ def _moe_sort_quant_kernel(
         tl.store(sorted_w_ptr + dest, wq, mask=mq)
         if QUANT:
             # each pair's sorted row gets its token's scales; aiter writes 0 for a zero weight
-            row = tl.reshape(dest, (TB, TOPK))[:, :, None]
+            row = tl.reshape(dest, (TB, TOPK_POW2))[:, :, None]
             y = tl.arange(0, GP)[None, None, :]
             addr = (
                 (row // 32) * (SCALEN_PAD * 32)
@@ -179,11 +194,11 @@ def _moe_sort_quant_kernel(
                 + (y % 4) * 64
                 + ((y % 8) // 4) * 2
             )
-            zero_w = tl.reshape(wq, (TB, TOPK))[:, :, None] == 0.0
+            zero_w = tl.reshape(wq, (TB, TOPK_POW2))[:, :, None] == 0.0
             tl.store(
                 a1s_ptr + addr,
                 tl.where(zero_w, 0, ex[:, None, :]).to(tl.uint8),
-                mask=tl.reshape(mq, (TB, TOPK))[:, :, None] & (y < D // 32),
+                mask=tl.reshape(mq, (TB, TOPK_POW2))[:, :, None] & (y < D // 32),
             )
     else:
         offs_x = (pid - num_tok_cta) * E_PER + tl.arange(0, E_PER)
@@ -208,14 +223,15 @@ def _moe_sort_quant_kernel(
 
 
 def moe_sort_quant_supported(
-    topk_ids: torch.Tensor, topk_weights: torch.Tensor, num_experts: int
+    topk_ids: torch.Tensor,
+    topk_weights: torch.Tensor,
+    num_experts: int,
+    model_dim: int | None = None,
 ) -> bool:
     m, topk = topk_ids.shape
+    shape = (num_experts, topk, model_dim)
     return (
-        0 < m <= MAX_TOKENS
-        # measured against aiter's sort on MiniMax-M3.1's routing (128 experts, top-4) only
-        and num_experts == 128
-        and topk == 4
+        0 < m <= _SHAPE_MAX_TOKENS.get(shape, 0)
         and topk_ids.dtype == torch.int32
         and topk_weights.dtype == torch.float32
         and topk_ids.is_contiguous()
@@ -258,7 +274,7 @@ def moe_sort_quant(
     tb = 2 if quant else 8
     num_tok_cta = triton.cdiv(m, tb)
     num_buf = triton.cdiv(moe_buf.numel(), _BUF_BLOCK)
-    grid = (num_tok_cta + num_experts // _EXPERTS_PER_CTA + num_buf,)
+    grid = (num_tok_cta + triton.cdiv(num_experts, _EXPERTS_PER_CTA) + num_buf,)
     _moe_sort_quant_kernel[grid](
         topk_ids,
         topk_weights,
@@ -275,7 +291,9 @@ def moe_sort_quant(
         num_tok_cta,
         x.stride(0),
         TOPK=topk,
+        TOPK_POW2=triton.next_power_of_2(topk),
         E=num_experts,
+        E_POW2=triton.next_power_of_2(num_experts),
         BM=block_size,
         TB=tb,
         E_PER=_EXPERTS_PER_CTA,

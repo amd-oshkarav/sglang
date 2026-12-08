@@ -245,6 +245,9 @@ class TestMoeSortQuant(CustomTestCase):
     fused_dynamic_mxfp4_quant_moe_sort byte for byte (MiniMax-M3.1 TP4: 128 experts, top-4)."""
 
     E, TOPK, DIM = 128, 4, 6144
+    SHARED = False  # the last top-k slot of each token is the fused shared expert E - 1
+    QUANT_CASES = ((256, 32, 0), (384, 32, 0), (1000, 64, 0), (384, 32, 61))
+    HANDOFF_M = 384
 
     @classmethod
     def setUpClass(cls):
@@ -268,9 +271,10 @@ class TestMoeSortQuant(CustomTestCase):
 
     def _routing(self, m, seed, padded=0):
         g = torch.Generator(device="cpu").manual_seed(seed)
-        ids = torch.stack(
-            [torch.randperm(self.E, generator=g)[: self.TOPK] for _ in range(m)]
-        )
+        routed, k = self.E - self.SHARED, self.TOPK - self.SHARED
+        ids = torch.stack([torch.randperm(routed, generator=g)[:k] for _ in range(m)])
+        if self.SHARED:
+            ids = torch.cat([ids, torch.full((m, 1), self.E - 1)], 1)
         w = torch.rand(m, self.TOPK, generator=g) + 0.05
         # graph-padded rows past moe_num_token_non_padded: -1 ids, zero weights
         if padded:
@@ -316,7 +320,7 @@ class TestMoeSortQuant(CustomTestCase):
         from sglang.kernels.ops.moe.moe_sort_quant import moe_sort_quant
 
         empty = torch.empty((0, 0), dtype=torch.bfloat16, device=self.dev)
-        for m, bs, padded in ((256, 32, 0), (384, 32, 0), (1000, 64, 0), (384, 32, 61)):
+        for m, bs, padded in self.QUANT_CASES:
             ids, w = self._routing(m, m, padded)
             x = torch.randn(m, self.DIM, dtype=torch.bfloat16, device=self.dev)
             sid, sw, _, nv, _ = self._aiter_sort(ids, w, bs)
@@ -345,7 +349,7 @@ class TestMoeSortQuant(CustomTestCase):
             rows = torch.arange(n, device=self.dev)[(sid[:n] & 0xFFFFFF) < m][:, None]
             y = torch.arange(self.DIM // 32, device=self.dev)[None, :]
             addr = (
-                (rows // 32) * (192 * 32)
+                (rows // 32) * (self.DIM // 32 * 32)
                 + (y // 8) * 256
                 + (y % 4) * 64
                 + (rows % 16) * 4
@@ -362,11 +366,16 @@ class TestMoeSortQuant(CustomTestCase):
 
     def test_patched_sort_hands_its_quant_to_aiter(self):
         """The patched sort emits the stage1 quant, which the patched quant call returns."""
-        m, bs = 384, 32
+        self._check_handoff(self.S._pending_fp4_input)
+
+    def _check_handoff(self, *pending):
+        m, bs = self.HANDOFF_M, 32
         ids, w = self._routing(m, 1)
         x = torch.randn(m, self.DIM, dtype=torch.bfloat16, device=self.dev)
         S = self.S
-        tok = S._pending_fp4_input.set(x)
+        toks = [(v, v.set(x)) for v in pending]
+        if S._pending_quant_input in pending:
+            toks.append((S._pending_quant_fp4, S._pending_quant_fp4.set(True)))
         etok = S._emitted_fp4_quant.set(None)
         try:
             sid, sw, _, nv, _ = self.fm._moe_sorting_impl(
@@ -398,7 +407,39 @@ class TestMoeSortQuant(CustomTestCase):
             self.assertIs(scale, emitted[1])
         finally:
             S._emitted_fp4_quant.reset(etok)
-            S._pending_fp4_input.reset(tok)
+            for v, t in reversed(toks):
+                v.reset(t)
+
+
+class TestMoeSortQuantQwen4(TestMoeSortQuant):
+    """Qwen4-35B-A3B MXFP4 (silu, separated gate/up): 256 experts + the fused shared expert,
+    top-8 + the shared slot, hidden 2048. Its stage1 input reaches the sort as the fp4
+    silu input of fused_moe, not the separated-SwiGLU one."""
+
+    E, TOPK, DIM = 257, 9, 2048
+    SHARED = True
+    QUANT_CASES = ((29, 32, 0), (64, 32, 0), (64, 16, 9), (128, 64, 0), (256, 32, 0))
+    HANDOFF_M = 256
+
+    def test_patched_sort_hands_its_quant_to_aiter(self):
+        self._check_handoff(self.S._pending_quant_input)
+
+    def test_shape_gate(self):
+        from sglang.kernels.ops.moe.moe_sort_quant import moe_sort_quant_supported
+
+        for m, ok in ((1, True), (256, True), (257, False)):
+            ids, w = self._routing(m, m)
+            self.assertEqual(
+                moe_sort_quant_supported(ids, w, self.E, self.DIM), ok, f"m={m}"
+            )
+        self.assertFalse(moe_sort_quant_supported(ids[:4], w[:4], self.E, 4096))
+
+
+class TestMoeSortQuantQwen4NoSharedFusion(TestMoeSortQuantQwen4):
+    """Qwen4-35B-A3B MXFP4 with the shared expert outside the MoE: 256 experts, top-8."""
+
+    E, TOPK = 256, 8
+    SHARED = False
 
 
 if __name__ == "__main__":
