@@ -3,7 +3,7 @@
 # AiterMxfp4OnlineLinearMethod only when the checkpoint has a quant_config. Qwen3.8 Quark MXFP4 keeps the path.
 # SGLANG_REV is the [Port] commit on this branch, on SGLANG_BASE of the base image. The build applies the python/ and
 # test/ part of SGLANG_BASE..SGLANG_REV to the editable SGLang tree of the base, which keeps the ROCm pyproject files of
-# the nightly build, and checks that the 3 files are SGLANG_REV's. No AITER change, no sgl-amd-mono change.
+# the nightly build, and checks that the 3 files are SGLANG_REV's. --index stages the new test file, so the check sees it.
 # Build: docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_3.8_gdn_quant_gate collector/
 ARG BASE_IMAGE=rocm/sgl-dev:v1.0.0-rocm10-mi35x-20261208@sha256:0e09224b661b13d3a678013a420cb1473ed01d222cde39d65c53d402269eb1e0
 FROM ${BASE_IMAGE}
@@ -26,7 +26,7 @@ RUN set -eux; \
     files="python/sglang/srt/environ.py python/sglang/srt/models/qwen3_5.py test/registered/unit/models/test_qwen3_5_gdn_online_mxfp4_gate.py"; \
     test "$(git diff --name-only "${SGLANG_BASE}" "${SGLANG_REV}" -- python test | sort | tr '\n' ' ')" = "${files} "; \
     git diff --quiet "${SGLANG_BASE}" -- python/sglang/srt/environ.py python/sglang/srt/models/qwen3_5.py; \
-    git diff "${SGLANG_BASE}" "${SGLANG_REV}" -- python test | git apply; \
+    git diff "${SGLANG_BASE}" "${SGLANG_REV}" -- python test | git apply --index; \
     git diff --quiet "${SGLANG_REV}" -- ${files}; \
     git status --short; \
     grep -q 'and quant_config is not None' python/sglang/srt/models/qwen3_5.py; \
