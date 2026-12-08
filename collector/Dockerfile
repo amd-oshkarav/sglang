@@ -1,17 +1,17 @@
-# collector_261208_qwen_4_stack2_n_noap: stack v2 with no attention-prepare fusion (no sgl-project/sglang#45529) on the n51915 base: the Quark shared-expert fusion patch, sgl-project/sglang#55191, sgl-project/sglang#44103 and ROCm/aiter#9276.
+# collector_261208_qwen_4_stack2_n_noap_k1: stack v2 with no attention-prepare fusion (no sgl-project/sglang#45529) on the n51915 base: the Quark shared-expert fusion patch, sgl-project/sglang#55191, sgl-project/sglang#44103 and ROCm/aiter#9276, plus K-1 (the decode HC combine fused with the next site's mix, own patch).
 # The SGLang tree of the base is a git checkout at SGLANG_BASE and an editable install. The nightly build changed 3
 # packaging files in that tree (BASE_DIRTY). The build applies the diff SGLANG_BASE..SGLANG_REV of this branch on that
 # tree, as the tested layer build did. The changes are Python only, so nothing is rebuilt.
-# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_4_stack2_n_noap collector/
+# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_4_stack2_n_noap_k1 collector/
 ARG BASE_IMAGE=lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261207@sha256:9917a41254b59a77e7c5dd98da940f2de1052f42350084c46784a887ab2154a8
 FROM ${BASE_IMAGE}
 ARG BASE_IMAGE
 ARG SGLANG_BASE=ed38c9bb8bee73240f86fadb3f87cc0fd90c024c
 ARG AITER_REV=09497204a230a265b419f27965563ed5325c9562
 ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
-ARG SGLANG_BRANCH=collector_261208_qwen_4_stack2_n_noap
+ARG SGLANG_BRANCH=collector_261208_qwen_4_stack2_n_noap_k1
 ARG BASE_DIRTY="python/pyproject.toml python/sglang/kernels/aot/pyproject.toml python/sglang/kernels/aot/pyproject_rocm.toml"
-ARG SGLANG_REV=07d00cd9d5e5de402b9bdd42cc45436222074aef
+ARG SGLANG_REV=200d367ab324d0d35fc92419ab2b9a5e1023c1fc
 ARG AITER_PR9276_HEAD=144b5fc70f842989e111ae014e57ab70dea6df65
 LABEL ai.amd.aiter_patch="https://github.com/ROCm/aiter/pull/9276@${AITER_PR9276_HEAD}"
 COPY aiter_pr9276.patch /tmp/aiter_pr9276.patch
@@ -39,6 +39,7 @@ RUN set -eux; \
     grep -q 'qwen4_moe checkpoint loads as Qwen4ExpConfig' python/sglang/srt/layers/quantization/quark/quark.py; \
     grep -q '^def hc_combine_norm(' python/sglang/kernels/ops/elementwise/hc_triton.py; \
     grep -q '^class FlyDSLFusedGDNKernel(FlyDSLGDNKernel):' python/sglang/srt/layers/attention/linear/kernels/gdn_flydsl.py; \
+    grep -q '^def hc_combine_mix(' python/sglang/kernels/ops/gemm/hc_fused_flydsl.py; \
     cd /sgl-workspace/aiter; \
     git apply --check /tmp/aiter_pr9276.patch; \
     git apply /tmp/aiter_pr9276.patch; \
