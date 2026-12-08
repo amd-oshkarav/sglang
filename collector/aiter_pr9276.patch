@@ -1,0 +1,56 @@
+diff --git a/aiter/configs/model_configs/qwen4_35b_a3b_a4w4_tuned_fmoe.csv b/aiter/configs/model_configs/qwen4_35b_a3b_a4w4_tuned_fmoe.csv
+new file mode 100644
+index 000000000..a1b9dbef5
+--- /dev/null
++++ b/aiter/configs/model_configs/qwen4_35b_a3b_a4w4_tuned_fmoe.csv
+@@ -0,0 +1,10 @@
++gfx,cu_num,token,model_dim,inter_dim,expert,topk,act_type,dtype,q_dtype_a,q_dtype_w,q_type,use_g1u1,doweight_stage1,block_m,ksplit,us1,kernelName1,err1,us2,kernelName2,err2,us,run_1stage,xbf16,flat,tflops,bw,_tag
++gfx950,256,1,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,6.4,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,4.3,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,10.7,0,0,0,0,0,
++gfx950,256,2,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,6.8,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,4.4,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,11.2,0,0,0,0,0,
++gfx950,256,4,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,8.1,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,5.3,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,13.4,0,0,0,0,0,
++gfx950,256,8,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,11.7,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,6.7,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,18.4,0,0,0,0,0,
++gfx950,256,16,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,13.7,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,8.3,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,22.0,0,0,0,0,0,
++gfx950,256,32,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,18.5,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,10.4,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,28.9,0,0,0,0,0,
++gfx950,256,64,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,24.1,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,13.5,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,37.6,0,0,0,0,0,
++gfx950,256,128,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,26.9,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,16.7,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,43.6,0,0,0,0,0,
++gfx950,256,256,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0,16,0,33.8,flydsl_mxmoe_g1_a4w4_16x128x256_f16in_hpf_nt,,21.8,flydsl_moe2_layout_afp4_wfp4_bf16_t16x128x256_atomic_nt_sbm16,,55.6,0,0,0,0,0,
+diff --git a/aiter/configs/model_configs/qwen4_35b_a3b_a4w4_untuned_fmoe.csv b/aiter/configs/model_configs/qwen4_35b_a3b_a4w4_untuned_fmoe.csv
+new file mode 100644
+index 000000000..5c2db4856
+--- /dev/null
++++ b/aiter/configs/model_configs/qwen4_35b_a3b_a4w4_untuned_fmoe.csv
+@@ -0,0 +1,10 @@
++token,model_dim,inter_dim,expert,topk,act_type,dtype,q_dtype_a,q_dtype_w,q_type,use_g1u1,doweight_stage1
++1,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++2,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++4,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++8,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++16,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++32,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++64,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++128,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
++256,2048,512,256,8,ActivationType.Silu,torch.bfloat16,torch.float4_e2m1fn_x2,torch.float4_e2m1fn_x2,QuantType.per_1x32,1,0
+diff --git a/aiter/ops/moe_mxfp4_aux.py b/aiter/ops/moe_mxfp4_aux.py
+index e0bbb83a6..a8224222e 100644
+--- a/aiter/ops/moe_mxfp4_aux.py
++++ b/aiter/ops/moe_mxfp4_aux.py
+@@ -73,6 +73,7 @@ MXFP4_MOE_SUPPORTED_SHAPES = frozenset(
+         (289, 4096, 512, 9),
+         (289, 4096, 256, 9),
+         (512, 2048, 512, 10),
++        (256, 2048, 512, 8),
+         (256, 6144, 2048, 8),
+         (256, 6144, 3072, 6),
+         (384, 6144, 2048, 8),
+diff --git a/csrc/kernels/mxfp4_moe/moe_aux/codegen/gen_instances.py b/csrc/kernels/mxfp4_moe/moe_aux/codegen/gen_instances.py
+index 718a9359b..166372f40 100755
+--- a/csrc/kernels/mxfp4_moe/moe_aux/codegen/gen_instances.py
++++ b/csrc/kernels/mxfp4_moe/moe_aux/codegen/gen_instances.py
+@@ -66,6 +66,7 @@ SHAPES = [
+     (513, 2560, 512, 11),  # Qwen3.8-Flash-Next TP=2 (INTER 384 pads to 512)
+     (513, 2560, 256, 11),  # Qwen3.8-Flash-Next TP=4 (INTER 160 pads to 256)
+     (512, 2048, 512, 10),  # Qwen3-Coder-Next TP=1
++    (256, 2048, 512, 8),  # Qwen4-35B-A3B TP=1
+     (256, 6144, 2048, 8),  # GLM-5.3 TP=1
+     (256, 6144, 3072, 6),  # Inkling TP=1
+     (384, 6144, 2048, 8),  # MiMo-V2.5-Pro TP=1
