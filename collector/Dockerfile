@@ -15,6 +15,8 @@ ARG SGLANG_REV=ba3100f025677bfcf733520e28fbc5167d4f5ec6
 ARG AITER_PR9276_HEAD=144b5fc70f842989e111ae014e57ab70dea6df65
 LABEL ai.amd.aiter_patch="https://github.com/ROCm/aiter/pull/9276@${AITER_PR9276_HEAD}"
 COPY aiter_pr9276.patch /tmp/aiter_pr9276.patch
+LABEL ai.amd.aiter_patch_moe_tune="collector_261209_qwen_4_stack3moe_n_noap/collector/aiter_moe_tune.patch (P-4 and E257 decode)"
+COPY aiter_moe_tune.patch /tmp/aiter_moe_tune.patch
 LABEL ai.amd.base_image="${BASE_IMAGE}" ai.amd.sglang="${SGLANG_REPO}@${SGLANG_REV}" ai.amd.sglang_base="${SGLANG_BASE}" \
       ai.amd.aiter="${AITER_REV}"
 
@@ -51,5 +53,13 @@ RUN set -eux; \
     test -f aiter/configs/model_configs/qwen4_35b_a3b_a4w4_tuned_fmoe.csv; \
     rm -rf aiter/jit/module_moe_mxfp4_aux.so aiter/jit/build/module_moe_mxfp4_aux; \
     rm /tmp/aiter_pr9276.patch; \
+    git apply --check /tmp/aiter_moe_tune.patch; \
+    git apply /tmp/aiter_moe_tune.patch; \
+    test -f aiter/configs/model_configs/qwen4_35b_a3b_p4_prefill_e257_tuned_fmoe.csv; \
+    test -f aiter/configs/model_configs/qwen4_35b_a3b_e257_decode_tuned_fmoe.csv; \
+    grep -qF '        (257, 2048, 512, 9),' aiter/ops/moe_mxfp4_aux.py; \
+    grep -qF '    (257, 2048, 512, 9),  # Qwen4-35B-A3B TP=1' csrc/kernels/mxfp4_moe/moe_aux/codegen/gen_instances.py; \
+    rm -rf aiter/jit/module_moe_mxfp4_aux.so aiter/jit/build/module_moe_mxfp4_aux; \
+    rm /tmp/aiter_moe_tune.patch; \
     python3 -c "import sglang.srt.configs.qwen4_exp"; \
     python3 -m pip list --format=freeze > /sgl-workspace/pip_freeze.txt
