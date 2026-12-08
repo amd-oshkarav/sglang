@@ -72,6 +72,59 @@ class TestSmallMRouterGfx950(CustomTestCase):
         torch.cuda.synchronize()
         self.assertTrue(torch.equal(gids, ids) and torch.equal(gw, w))
 
+    def test_qwen4_router(self):
+        from sglang.kernels.ops.moe import smallm_router_gfx950 as R
+        from sglang.kernels.ops.moe.fused_moe_triton_kernels import (
+            fused_append_shared_experts_with_weights,
+        )
+        from sglang.kernels.ops.moe.moe_fused_gate import moe_fused_gate
+
+        if not R.qwen4_router_supported(self._ints(1, R.Q4_DIM, bound=2)):
+            self.skipTest("Qwen4 router instances are gfx950 only")
+        torch.manual_seed(0)
+        wg = self._ints(R.Q4_E, R.Q4_DIM, bound=1) / 64
+        ws = self._ints(1, R.Q4_DIM, bound=1) / 64
+        for rows in (1, 2):
+            for tok in (1, 3, 8, 13, 16):
+                x = self._ints(tok, R.Q4_DIM, bound=2)
+                logits = (x.double() @ wg.double().T).bfloat16()
+                ref_w, ref_ids = moe_fused_gate(
+                    logits, None, R.Q4_TOPK, scoring_func="softmax"
+                )
+                msg = f"rows={rows} tok={tok}"
+                w, ids = R.qwen4_router(x, wg, rows=rows)
+                self.assertTrue(torch.equal(ids, ref_ids), msg)
+                torch.testing.assert_close(w, ref_w, atol=1e-5, rtol=1e-5)
+
+                ref_ids, ref_w = fused_append_shared_experts_with_weights(
+                    ref_ids,
+                    ref_w,
+                    None,
+                    1,
+                    N=R.Q4_E,
+                    fuse_gate=True,
+                    hidden_states=x,
+                    gate_weight=ws,
+                    scale=0.5,
+                )
+                w, ids = R.qwen4_router(x, wg, ws, 0.5, rows=rows)
+                self.assertTrue(torch.equal(ids, ref_ids), msg)
+                torch.testing.assert_close(w, ref_w, atol=1e-5, rtol=1e-5)
+
+        for bad in (
+            self._ints(R.Q4_MAX_TOK + 1, R.Q4_DIM, bound=2),
+            self._ints(4, 4096, bound=2),
+            x.half(),
+        ):
+            self.assertFalse(R.qwen4_router_supported(bad))
+
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            gw, gids = R.qwen4_router(x, wg, ws, 0.5)
+        g.replay()
+        torch.cuda.synchronize()
+        self.assertTrue(torch.equal(gids, ids) and torch.equal(gw, w))
+
     def test_glm_router(self):
         from sglang.kernels.ops.moe import smallm_router_gfx950 as R
 
