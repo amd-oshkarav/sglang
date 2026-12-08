@@ -1,7 +1,8 @@
 """One-launch MoE routers. Qwen3.5 (gfx950/gfx942) for 1..8 tokens: gate GEMV (routed logits rounded to bf16, as
 today) + softmax top-10 + renormalize + fused shared-expert slot, written as the [M, 11] int32 ids / fp32 weights
-that smallm_moe_gfx950 consumes; GLM-5.x (gfx950; sigmoid noaux_tc top-8 + shared slot, [M, 9]) for 1..16 tokens.
-A build/load failure disables both."""
+that smallm_moe_gfx950 consumes; GLM-5.x (gfx950; sigmoid noaux_tc top-8 + shared slot, [M, 9]) for 1..16 tokens;
+Qwen4-35B-A3B (gfx950; softmax top-8 + renormalize, [M, 9] with the fused shared slot or [M, 8]) for 1..16 tokens.
+A build/load failure disables all of them."""
 
 import ctypes
 import logging
@@ -23,6 +24,10 @@ GLM_E, GLM_TOPK = 288, 8
 _GLM_ARCHS = ("gfx950",)  # measured on MI355X only
 # (rows per block, tokens per GEMV pass, waves per block = max tokens): GLM_ROUTER instances in smallm_router.hip
 _GLM_VARIANTS = ((2, 4, 4), (2, 8, 8), (2, 8, 16))
+# Qwen4-35B-A3B: E256_D2048 instances in smallm_router.hip; 16 tokens = an MTP verify batch of 4 requests
+Q4_E, Q4_TOPK, Q4_DIM, Q4_MAX_TOK = 256, 8, 2048, 16
+Q4_ROWS = 2  # gate rows per block
+_Q4_ARCHS = ("gfx950",)
 _kernels: dict = {}
 _ws: dict = {}
 _disabled = False
@@ -68,6 +73,11 @@ def _load() -> bool:
             _kernels[r] = HipKernel(mod, f"smallm_router_r{r}")
         for v in _GLM_VARIANTS:
             _kernels[("glm", v)] = HipKernel(mod, "smallm_router_glm_r%d_t%d_w%d" % v)
+        for r in (1, 2):
+            for s in (0, 1):
+                _kernels[("q4", r, s)] = HipKernel(
+                    mod, f"smallm_router_E256_D2048_r{r}_s{s}"
+                )
     except (OSError, subprocess.CalledProcessError, RuntimeError) as e:
         logger.warning("smallm_router disabled: %s", e)
         _kernels.clear()
@@ -77,7 +87,7 @@ def _load() -> bool:
 
 
 def smallm_router_supported(
-    x: torch.Tensor, max_tok: int = MAX_TOK, archs: tuple = _ARCHS
+    x: torch.Tensor, max_tok: int = MAX_TOK, archs: tuple = _ARCHS, dim: int = 4096
 ) -> bool:
     hip = current_arch().hip
     return (
@@ -86,7 +96,7 @@ def smallm_router_supported(
         and hip.gcn_arch in archs
         and 1 <= x.shape[0] <= max_tok
         and x.dtype == torch.bfloat16
-        and x.shape[1] == 4096
+        and x.shape[1] == dim
         and x.stride(1) == 1
         and x.stride(0) % 8 == 0
         and x.data_ptr() % 16 == 0
@@ -114,6 +124,38 @@ def smallm_router(x, gate_weight, shared_gate_weight, scale=1.0):
     rows = 2 if tok <= 2 else 1
     stream = torch.cuda.current_stream().cuda_stream
     _kernels[rows].launch(512 // rows + 1, args, stream)
+    return wts, ids
+
+
+def qwen4_router_supported(x: torch.Tensor) -> bool:
+    return smallm_router_supported(x, Q4_MAX_TOK, _Q4_ARCHS, Q4_DIM)
+
+
+def qwen4_router(x, gate_weight, shared_gate_weight=None, scale=1.0, rows=None):
+    """Qwen4-35B-A3B router: (topk_weights, topk_ids) [M, 9] with slot 8 = fused shared expert 256 when
+    shared_gate_weight is given, else [M, 8]; or None if unavailable (build failure, first call under graph
+    capture)."""
+    key = ("q4", x.device)
+    ws = _ws.get(key)
+    if ws is None:
+        if torch.cuda.is_current_stream_capturing():
+            return None
+        ws = _ws[key] = (
+            torch.empty(Q4_MAX_TOK * (Q4_E + 8), dtype=torch.float32, device=x.device),
+            torch.zeros(64 * 17, dtype=torch.int32, device=x.device),
+        )
+    if not _load():
+        return None
+    tok, shared = x.shape[0], int(shared_gate_weight is not None)
+    slots = Q4_TOPK + shared
+    ids = torch.empty(tok, slots, dtype=torch.int32, device=x.device)
+    wts = torch.empty(tok, slots, dtype=torch.float32, device=x.device)
+    ws_ptr = gate_weight if shared_gate_weight is None else shared_gate_weight
+    ptrs = (x, gate_weight, ws_ptr, ids, wts, *ws)
+    args = Args(*(t.data_ptr() for t in ptrs), tok, x.stride(0), float(scale), 0)
+    rows = rows or Q4_ROWS
+    stream = torch.cuda.current_stream().cuda_stream
+    _kernels[("q4", rows, shared)].launch(-(-(Q4_E + shared) // rows), args, stream)
     return wts, ids
 
 
