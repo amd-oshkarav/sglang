@@ -1,17 +1,17 @@
-# collector_261208_qwen_4_stack2_n_noap: stack v2 with no attention-prepare fusion (no sgl-project/sglang#45529) on the n51915 base: the Quark shared-expert fusion patch, sgl-project/sglang#55191, sgl-project/sglang#44103 and ROCm/aiter#9276.
+# collector_261208_qwen_4_stack2_n_noap_d3: stack v2 with no attention prepare (collector_261208_qwen_4_stack2_n_noap) plus sgl-project/sglang#45529 and the HIP GDN proj + conv path of sgl-project/sglang#55318 behind the env switches SGLANG_ROCM_FUSED_ATTN_PREP and SGLANG_ROCM_GDN_FUSED_PROJ_CONV (both off by default). With SGLANG_ROCM_FUSED_ATTN_PREP=1 it is stack v2 (collector_261208_qwen_4_stack2_n).
 # The SGLang tree of the base is a git checkout at SGLANG_BASE and an editable install. The nightly build changed 3
 # packaging files in that tree (BASE_DIRTY). The build applies the diff SGLANG_BASE..SGLANG_REV of this branch on that
 # tree, as the tested layer build did. The changes are Python only, so nothing is rebuilt.
-# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_4_stack2_n_noap collector/
+# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_4_stack2_n_noap_d3 collector/
 ARG BASE_IMAGE=lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261207@sha256:9917a41254b59a77e7c5dd98da940f2de1052f42350084c46784a887ab2154a8
 FROM ${BASE_IMAGE}
 ARG BASE_IMAGE
 ARG SGLANG_BASE=ed38c9bb8bee73240f86fadb3f87cc0fd90c024c
 ARG AITER_REV=09497204a230a265b419f27965563ed5325c9562
 ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
-ARG SGLANG_BRANCH=collector_261208_qwen_4_stack2_n_noap
+ARG SGLANG_BRANCH=collector_261208_qwen_4_stack2_n_noap_d3
 ARG BASE_DIRTY="python/pyproject.toml python/sglang/kernels/aot/pyproject.toml python/sglang/kernels/aot/pyproject_rocm.toml"
-ARG SGLANG_REV=07d00cd9d5e5de402b9bdd42cc45436222074aef
+ARG SGLANG_REV=17d4bd5f5a671709553b95b8cf0bdbfb0d6294d8
 ARG AITER_PR9276_HEAD=144b5fc70f842989e111ae014e57ab70dea6df65
 LABEL ai.amd.aiter_patch="https://github.com/ROCm/aiter/pull/9276@${AITER_PR9276_HEAD}"
 COPY aiter_pr9276.patch /tmp/aiter_pr9276.patch
@@ -36,6 +36,9 @@ RUN set -eux; \
     test -f python/sglang/srt/function_call/qwen4_detector.py; \
     grep -q '^class Qwen4MoeConfig(' python/sglang/srt/configs/qwen4_exp.py; \
     grep -q 'def init_qsa_truncation_align(self):' python/sglang/srt/managers/scheduler.py; \
+    grep -q 'SGLANG_ROCM_FUSED_ATTN_PREP = EnvBool(False)' python/sglang/srt/environ.py; \
+    grep -q 'SGLANG_ROCM_GDN_FUSED_PROJ_CONV = EnvBool(False)' python/sglang/srt/environ.py; \
+    grep -q '_is_gfx95 and envs.SGLANG_ROCM_FUSED_ATTN_PREP.get()' python/sglang/srt/models/qwen3_5.py; \
     grep -q 'qwen4_moe checkpoint loads as Qwen4ExpConfig' python/sglang/srt/layers/quantization/quark/quark.py; \
     grep -q '^def hc_combine_norm(' python/sglang/kernels/ops/elementwise/hc_triton.py; \
     grep -q '^class FlyDSLFusedGDNKernel(FlyDSLGDNKernel):' python/sglang/srt/layers/attention/linear/kernels/gdn_flydsl.py; \
