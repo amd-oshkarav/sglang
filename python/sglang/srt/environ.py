@@ -1307,6 +1307,11 @@ class Envs:
     # On gfx95x with SGLANG_USE_AITER=1, quantize the BF16 Qwen3.5/3.8 GDN
     # in_proj_qkvz and out_proj to MXFP4 after loading. 0 keeps them BF16.
     SGLANG_ROCM_GDN_ONLINE_MXFP4 = EnvBool(True)
+    # On gfx950 with SGLANG_USE_AITER=1, run the one-kernel Qwen3.5 attention prepare
+    # (QK norm + RoPE + gate, sglang#45529) in place of the 2-kernel aiter path.
+    SGLANG_ROCM_FUSED_ATTN_PREP = EnvBool(False)
+    # Open the fused GDN decode in-proj + Conv1D path (SGLANG_ENABLE_GDN_DECODE_FUSED_PROJ_CONV) on HIP.
+    SGLANG_ROCM_GDN_FUSED_PROJ_CONV = EnvBool(False)
     # ROCm decode attention kernel: auto (aiter_sparse on gfx950, tilelang elsewhere) |
     # aiter_sparse | tilelang | triton | torch | comparison | unified_kv_triton
     SGLANG_HACK_FLASHMLA_BACKEND = EnvStr("auto")
