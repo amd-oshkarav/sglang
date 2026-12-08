@@ -1,4 +1,4 @@
-# collector_261209_qwen_4_stack3_n
+# collector_261209_qwen_4_stack3moe_n
 
 Stack v3 of Qwen4-35B-A3B-Quark-MXFP4 on MI355X, uplift plan v2 round 2 (`qwen4/Qwen4-35B-A3B-Quark-MXFP4/stack3_261209/` in AMD-AGI/amd-silo-ai-tiger-teams-sglang).
 
@@ -8,5 +8,6 @@ Stack v3 of Qwen4-35B-A3B-Quark-MXFP4 on MI355X, uplift plan v2 round 2 (`qwen4/
   - K-1 (`collector_261208_qwen_4_stack2_n_k1`): `f42fe612c2`, `e737350ec3`, `979a5db205`, `e19d1b65a2` (row limit 8).
   - P-2 (`collector_261208_qwen_4_p2_hcp_stack2_n`): `e8735754e6`.
 - P-2 acts only with `SGLANG_ROCM_OPT_QWEN4_HC_PREFILL=1` (prefill HC sites of 2048 rows or more). With no env, the image is stack v2 + D-2 + E-1 v2 + K-1.
-- Build: `docker build --network=host -t amdsiloai/sglang-private:collector_261209_qwen_4_stack3_n collector/`.
+- MoE tuning (`collector/aiter_moe_tune.patch`): the AITER patches of `collector_261208_qwen_4_p4_stack2_n` (P-4, E 257 prefill rows 1024 to 16384) and `collector_261208_qwen_4_e257dec_stack2_n` (E 257 decode rows 1 to 512), merged. Both add the same aux instance (257, 2048, 512, 9).
+- Build: `docker build --network=host -t amdsiloai/sglang-private:collector_261209_qwen_4_stack3moe_n collector/`.
 - Image: not built yet. The digest and `collector/pip_freeze.txt` come after the node test.
