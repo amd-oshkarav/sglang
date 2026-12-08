@@ -1,4 +1,6 @@
-# collector_261208_qwen_4_stack2_n
+# collector_261208_qwen_4_stack2_n_k1
+
+**No image.** This branch is `collector_261208_qwen_4_stack2_n` plus K-1 (MTP). K-1 runs only at 8 decode rows or fewer, and MTP decode has 16 rows or more at each sweep cell, so no arm used this branch. The text below is the README of the parent branch. The K-1 commits are `f42fe612c2`, `e737350ec3`, `979a5db205` and `e19d1b65a2`. Write-up: [`PLAN.md`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/blob/e2a6d1dc/qwen4/Qwen4-35B-A3B-Quark-MXFP4/k1_hc_fuse_261208/PLAN.md).
 
 Stack v2 of the Qwen4 MXFP4 uplift (MTP): the base `collector_261208_qwen_4_n51915` plus four SGLang changes and one AITER patch.
 
