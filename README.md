@@ -4,7 +4,7 @@ Item P-2 of the Qwen4 MXFP4 uplift plan v2 on `collector_261208_qwen_4_n51915`: 
 
 | Item | Value |
 | --- | --- |
-| Image | `amdsiloai/sglang-private:collector_261208_qwen_4_p2_hcp_n51915` (digest after the push) |
+| Image | `amdsiloai/sglang-private:collector_261208_qwen_4_p2_hcp_n51915@sha256:7adfa157f7c9bb8437936ebd77456a1099eee653505b7ef607433cc40be7d180` |
 | Base image | `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261207@sha256:9917a41254b59a77e7c5dd98da940f2de1052f42350084c46784a887ab2154a8` |
 | Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt) |
 | Runs | qwen4/Qwen4-35B-A3B-Quark-MXFP4/p2_hc_prefill_261208/PLAN.md in AMD-AGI/amd-silo-ai-tiger-teams-sglang (branch olga) |
