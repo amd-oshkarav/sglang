@@ -326,6 +326,63 @@ def _smallm_router_topk_output(block, hidden_states):
     return StandardTopKOutput(out[0], out[1], None)
 
 
+def _qwen4_router_topk_output(block, hidden_states):
+    """gfx950 one-launch Qwen4-35B-A3B router (gate GEMV, softmax top-8, renormalize, plus the shared
+    expert slot when the MoE fuses it), or None (unfused path)."""
+    from sglang.kernels.ops.moe import smallm_router_gfx950 as R
+
+    fused = block.enable_shared_expert_fusion
+    gw = block.gate.weight
+    sw = block.shared_expert_gate.weight if fused else None
+    cfg = block.topk.topk_config
+    ok = getattr(block, "_qwen4_router_ok", None)
+    if ok is None:
+        backend = block.moe_runner_backend
+        ok = block._qwen4_router_ok = (
+            block.num_fused_shared_experts == int(fused)
+            and get_parallel().moe_ep_size == 1
+            and (backend.is_auto() or backend.is_aiter())
+            and cfg.top_k == R.Q4_TOPK
+            and cfg.renormalize
+            and cfg.scoring_func == "softmax"
+            and not cfg.use_grouped_topk
+            and cfg.correction_bias is None
+            and cfg.custom_routing_function is None
+            and type(gw.data) is torch.Tensor
+            and gw.dtype == torch.bfloat16
+            and gw.shape == (R.Q4_E, R.Q4_DIM)
+            and gw.is_contiguous()
+            and (
+                not fused
+                or (
+                    sw.dtype == torch.bfloat16
+                    and sw.shape == (1, R.Q4_DIM)
+                    and sw.is_contiguous()
+                )
+            )
+            and not envs.SGLANG_SIMULATE_UNIFORM_EXPERTS.get()
+            and not envs.SGLANG_SIMULATE_ROUND_ROBIN_EXPERTS.get()
+            and not is_expert_remapping_enabled()
+        )
+    if (
+        not ok
+        or not R.qwen4_router_supported(hidden_states)
+        or is_in_tc_piecewise_cuda_graph()
+    ):
+        return None
+    # padded-row masking and expert-location dispatch stay on the unfused path
+    num_token_non_padded, dispatch_info = block.topk.routing_inputs()
+    if num_token_non_padded is not None or dispatch_info is not None:
+        return None
+    out = R.qwen4_router(hidden_states, gw, sw, block._shared_expert_scale())
+    if out is None:
+        return None
+    routed = out[1][:, : R.Q4_TOPK]
+    capture_routed_experts_if_allowed(cfg, block.layer_id, routed)
+    get_global_expert_distribution_recorder().on_select_experts(topk_ids=routed)
+    return StandardTopKOutput(out[0], out[1], None)
+
+
 class Qwen2MoeSparseMoeBlock(nn.Module):
     def __init__(
         self,
@@ -756,8 +813,12 @@ class Qwen2MoeSparseMoeBlock(nn.Module):
         *,
         defer_finalize: bool = False,
     ):
-        if _use_aiter and self.enable_shared_expert_fusion and not defer_finalize:
-            topk_output = _smallm_router_topk_output(self, hidden_states)
+        if _use_aiter and not defer_finalize:
+            topk_output = None
+            if self.enable_shared_expert_fusion:
+                topk_output = _smallm_router_topk_output(self, hidden_states)
+            if topk_output is None:
+                topk_output = _qwen4_router_topk_output(self, hidden_states)
             if topk_output is not None:
                 return self.experts(hidden_states, topk_output)
         # router_logits: (num_tokens, n_experts)
