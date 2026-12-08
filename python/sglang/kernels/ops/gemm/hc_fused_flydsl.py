@@ -49,6 +49,7 @@ _UP_WAVES = 4
 _INJECT_BLOCK = 512
 # The up kernel stages up to this many rows of its [M, R] operand in LDS.
 _MAX_ROWS = 128
+_ROW_TILES = _MAX_ROWS // _MFMA_M
 
 
 def _bucket_rows(m):
@@ -433,7 +434,9 @@ class HcFusedWeights:
             d = torch.cat([d, d.new_zeros(pad, k)])
         self.rp = d.shape[0]
         # One 128-byte line per column-tile arrival counter of hc_combine_mix.
-        self.counters = torch.zeros(self.rp // 16 * 32, dtype=torch.int32, device=d.device)
+        self.counters = torch.zeros(
+            self.rp // 16 * _ROW_TILES * 32, dtype=torch.int32, device=d.device
+        )
         self.down = _pack(d.to(torch.bfloat16))
         interleaved = up.reshape(_HC, k // _HC, r).permute(1, 0, 2).reshape(k, r)
         self.up = _pack(interleaved.contiguous())
@@ -631,13 +634,15 @@ def _hc_combine_down_fused(
     Each CTA (nt, sp) builds its split of HO = H + Y * 2 sigmoid(GI / HC) as
     ``_hc_inject_fused`` does, runs ``_hc_down_fused`` on it and publishes the split-K
     partials and the split's sums of squares of HO. CTAs nt == 0 also write HO. The
-    last CTA of column tile nt to arrive reduces the tile as ``_hc_reduce_fused``
-    does and resets the tile's counter C[nt * 32], so the counters stay zero across
-    launches and graph replays. Grid (R / 16, SPLIT), one wave per CTA.
+    last CTA of tile (nt, tz) to arrive reduces the tile as ``_hc_reduce_fused`` does
+    and resets the tile's counter, so the counters stay zero across launches and graph
+    replays. Grid (R / 16, SPLIT, row tiles), one wave per CTA: one CTA for each 16-row
+    tile keeps the serial part of the reduce at 16 rows.
     """
     lane = gpu.thread_id("x") % 64
     nt = gpu.block_id("x")
     sp = gpu.block_id("y")
+    tz = gpu.block_id("z")
     h = fx.rocdl.make_buffer_tensor(H, max_size=False)
     y = fx.rocdl.make_buffer_tensor(Y, max_size=False)
     gi = fx.rocdl.make_buffer_tensor(GI, max_size=False)
@@ -647,7 +652,7 @@ def _hc_combine_down_fused(
     g_out = fx.rocdl.make_buffer_tensor(G, max_size=False)
     sc_out = fx.rocdl.make_buffer_tensor(SC, max_size=False)
     row_a = lane % 16
-    mt = (M + _MFMA_M - 1) // _MFMA_M
+    row_t = tz * _MFMA_M
     steps = K // SPLIT // 32
     k0 = sp * steps
     hs = K // _HC
@@ -655,14 +660,13 @@ def _hc_combine_down_fused(
     # A split never straddles two branches.
     branch = sp // per
 
-    gates = []
-    for t in range_constexpr(mt):
-        gl = _load(gi, (t * _MFMA_M + row_a) * NIP + branch, 1, fx.Float32)[0]
-        gate = fx.Float32(2.0) * _sigmoid(gl * fx.Float32(1.0 / _HC))
-        gates.append(fx.Vector.from_elements([gate] * 8, fx.Float32))
+    gl = _load(gi, (row_t + row_a) * NIP + branch, 1, fx.Float32)[0]
+    gate = fx.Float32(2.0) * _sigmoid(gl * fx.Float32(1.0 / _HC))
+    gates = fx.Vector.from_elements([gate] * 8, fx.Float32)
 
-    accs = [fx.Vector.filled(4, 0.0, fx.Float32)] * mt
-    sqs = [fx.Float32(0.0)] * mt
+    acc4 = fx.Vector.filled(4, 0.0, fx.Float32)
+    sq = fx.Float32(0.0)
+    row = row_t + row_a
     for g in range_constexpr(0, steps, _PREFETCH):
         bvs = []
         for ki in range_constexpr(g, min(g + _PREFETCH, steps)):
@@ -671,37 +675,31 @@ def _hc_combine_down_fused(
             )
         for j in range_constexpr(len(bvs)):
             kcol = (k0 + g + j) * 32 + lane // 16 * 8
-            for t in range_constexpr(mt):
-                row = t * _MFMA_M + row_a
-                # Rows past the inputs read as zero, so HO is zero there too.
-                hv = _load(h, row * K + kcol, 8, fx.BFloat16).to(fx.Float32)
-                yv = _load(y, row * hs + kcol - branch * hs, 8, fx.BFloat16)
-                av = (hv + yv.to(fx.Float32) * gates[t]).to(fx.BFloat16)
-                if nt == 0:
-                    if row < M:
-                        _store8(ho, row * K + kcol, av)
-                af = av.to(fx.Float32)
-                for e in range_constexpr(8):
-                    sqs[t] = sqs[t] + af[e] * af[e]
-                accs[t] = _mfma(av, bvs[j], accs[t])
-    for t in range_constexpr(mt):
-        for i in range_constexpr(4):
-            row = t * _MFMA_M + lane // 16 * 4 + i
-            col = nt * 16 + lane % 16
-            if row < M:
-                _publish(P, (sp * M + row) * R + col, accs[t][i])
-        sq = sqs[t]
-        # The 4 lanes holding a row's four 8-column groups are 16 apart.
-        for shift in range_constexpr(2):
-            peer = gpu.shuffle(sq, fx.Int32(16 << shift), fx.Int32(64), mode="xor")
-            sq = sq + fx.Float32(peer)
-        row = t * _MFMA_M + row_a
-        if (lane < 16) & (row < M):
-            _publish(SS, (nt * M + row) * SPLIT + sp, sq)
+            # Rows past the inputs read as zero, so HO is zero there too.
+            hv = _load(h, row * K + kcol, 8, fx.BFloat16).to(fx.Float32)
+            yv = _load(y, row * hs + kcol - branch * hs, 8, fx.BFloat16)
+            av = (hv + yv.to(fx.Float32) * gates).to(fx.BFloat16)
+            if nt == 0:
+                if row < M:
+                    _store8(ho, row * K + kcol, av)
+            af = av.to(fx.Float32)
+            for e in range_constexpr(8):
+                sq = sq + af[e] * af[e]
+            acc4 = _mfma(av, bvs[j], acc4)
+    for i in range_constexpr(4):
+        prow = row_t + lane // 16 * 4 + i
+        if prow < M:
+            _publish(P, (sp * M + prow) * R + nt * 16 + lane % 16, acc4[i])
+    # The 4 lanes holding a row's four 8-column groups are 16 apart.
+    for shift in range_constexpr(2):
+        peer = gpu.shuffle(sq, fx.Int32(16 << shift), fx.Int32(64), mode="xor")
+        sq = sq + fx.Float32(peer)
+    if (lane < 16) & (row < M):
+        _publish(SS, (nt * M + row) * SPLIT + sp, sq)
 
     # Retired device-scope stores are visible to every CTA before the arrival.
     fx.rocdl.s_waitcnt(vmcnt=0)
-    counter = _global_ptr(C, nt * 32, fx.Int32)
+    counter = _global_ptr(C, (nt * _ROW_TILES + tz) * 32, fx.Int32)
     arrived = fx.Int32(0)
     if lane == 0:
         arrived = fx.Int32(
@@ -718,29 +716,41 @@ def _hc_combine_down_fused(
             )
         c = fx.Int32(nt * 16 + lane % 16)
         tile = fx.Int32(nt * M)
-        for rr in range(fx.Int32(lane // 16), fx.Int32(M), fx.Int32(4)):
-            r = fx.Int32(rr)
+        # All loads of the tile go out before the first use: one round trip, not four.
+        rows, sss, ps = [], [], []
+        for i in range_constexpr(4):
+            r = fx.Int32(row_t + lane // 16 + 4 * i)
+            rows.append(r)
+            # Rows past M read row M - 1 and store nothing.
+            rc = fx.Int32((r < M).select(r, fx.Int32(M - 1)))
+            sss.append([_gather(SS, (tile + rc) * SPLIT + s) for s in range_constexpr(SPLIT)])
+            ps.append([_gather(P, (s * M + rc) * R + c) for s in range_constexpr(SPLIT)])
+        for i in range_constexpr(4):
+            r = rows[i]
             acc = fx.Float32(0.0)
+            scales = []
             for b in range_constexpr(_HC):
                 total = fx.Float32(0.0)
+                part = fx.Float32(0.0)
                 for s in range_constexpr(b * per, (b + 1) * per):
-                    total = total + _gather(SS, (tile + r) * SPLIT + s)
+                    total = total + sss[i][s]
+                    part = part + ps[i][s]
                 scale = fx.Float32(1.0) / math.sqrt(
                     total * fx.Float32(_HC / K) + fx.Float32(EPS)
                 )
-                part = fx.Float32(0.0)
-                for s in range_constexpr(b * per, (b + 1) * per):
-                    part = part + _gather(P, (s * M + r) * R + c)
+                scales.append(scale)
                 acc = acc + part * scale
-                if c == b:
-                    _store(sc_out, r * _HC + b, scale, fx.Float32)
-            v = acc * fx.Float32(1.0 / _HC)
-            v = v * _sigmoid(v)
-            if c < RL:
-                _store(t_out, r * RL + c, v.to(fx.BFloat16), fx.BFloat16)
-            if const_expr(NI > 0):
-                if (c >= RL) & (c < RL + NI):
-                    _store(g_out, r * NI + c - RL, acc, fx.Float32)
+            if r < M:
+                for b in range_constexpr(_HC):
+                    if c == b:
+                        _store(sc_out, r * _HC + b, scales[b], fx.Float32)
+                v = acc * fx.Float32(1.0 / _HC)
+                v = v * _sigmoid(v)
+                if c < RL:
+                    _store(t_out, r * RL + c, v.to(fx.BFloat16), fx.BFloat16)
+                if const_expr(NI > 0):
+                    if (c >= RL) & (c < RL + NI):
+                        _store(g_out, r * NI + c - RL, acc, fx.Float32)
 
 
 @flyc.jit
@@ -771,7 +781,7 @@ def _launch_combine(
 ):
     _hc_combine_down_fused(
         H, Y, GI, HO, D, P, SS, C, T, G, SC, M, R, RL, NI, NIP, K, S, EPS
-    ).launch(grid=(R // 16, S), block=(64,), stream=stream)
+    ).launch(grid=(R // 16, S, (M + _MFMA_M - 1) // _MFMA_M), block=(64,), stream=stream)
     _hc_up_fused(T, U, HO, SC, W1, O, M, K, RL).launch(
         grid=(K // (16 * _UP_WAVES),), block=(64 * _UP_WAVES,), stream=stream
     )
