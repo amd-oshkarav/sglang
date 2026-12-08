@@ -51,8 +51,8 @@ _INJECT_BLOCK = 512
 _MAX_ROWS = 128
 _ROW_TILES = _MAX_ROWS // _MFMA_M
 # Rows up to which hc_combine_mix beats hc_apply_inject + hc_fused_mix on MI355X (80 sites in
-# one HIP graph: 2.5% to 5% less at 1 to 4 rows, 2% more at 8, 58% more at 128).
-HC_COMBINE_MIX_MAX_ROWS = 4
+# one HIP graph: 12% to 15% less at 1 to 4 rows, 6% to 8% less at 8, 10% more at 16).
+HC_COMBINE_MIX_MAX_ROWS = 8
 
 
 def _bucket_rows(m):
