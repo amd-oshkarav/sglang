@@ -11,7 +11,7 @@ ARG AITER_REV=09497204a230a265b419f27965563ed5325c9562
 ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
 ARG SGLANG_BRANCH=collector_261208_qwen_4_n51915_k1
 ARG BASE_DIRTY="python/pyproject.toml python/sglang/kernels/aot/pyproject.toml python/sglang/kernels/aot/pyproject_rocm.toml"
-ARG SGLANG_REV=6eb94f999e45e86b0b8fa7579a2eb6af8bf3b5c3
+ARG SGLANG_REV=f86a7d7d918525c1d25f4ba6f86da2eaa16bc3da
 LABEL ai.amd.base_image="${BASE_IMAGE}" ai.amd.sglang="${SGLANG_REPO}@${SGLANG_REV}" ai.amd.sglang_base="${SGLANG_BASE}" \
       ai.amd.aiter="${AITER_REV}"
 
