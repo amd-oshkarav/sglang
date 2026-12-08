@@ -495,6 +495,7 @@ class GatedResidual(nn.Module):
         # This check tells them apart only because ROCm never sets _gate_stream.
         if self._fused_hc_ok and partials is not None:
             from sglang.kernels.ops.gemm.hc_fused_flydsl import (
+                HC_COMBINE_MIX_MAX_ROWS,
                 hc_apply_inject,
                 hc_combine_mix,
             )
@@ -504,6 +505,7 @@ class GatedResidual(nn.Module):
                 and next_mix is not None
                 and next_mix._fused_hc_ok
                 and next_mix.hc_norm is next_norm
+                and hyper_input.shape[0] <= HC_COMBINE_MIX_MAX_ROWS
                 and not torch.compiler.is_compiling()
             ):
                 out, mixed, inject_logits = hc_combine_mix(
