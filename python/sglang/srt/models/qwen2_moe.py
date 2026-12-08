@@ -327,19 +327,18 @@ def _smallm_router_topk_output(block, hidden_states):
 
 
 def _qwen4_router_topk_output(block, hidden_states):
-    """gfx950 one-launch Qwen4-35B-A3B router (gate GEMV, softmax top-8, renormalize, plus the shared
-    expert slot when the MoE fuses it), or None (unfused path)."""
+    """gfx950 one-launch Qwen4-35B-A3B router (gate GEMV, softmax top-8, renormalize, fused shared expert
+    slot), or None (unfused path). Without the shared expert fusion the router is slower than gate GEMM +
+    topk_softmax, so the caller uses it only with the fusion."""
     from sglang.kernels.ops.moe import smallm_router_gfx950 as R
 
-    fused = block.enable_shared_expert_fusion
-    gw = block.gate.weight
-    sw = block.shared_expert_gate.weight if fused else None
+    gw, sw = block.gate.weight, block.shared_expert_gate.weight
     cfg = block.topk.topk_config
     ok = getattr(block, "_qwen4_router_ok", None)
     if ok is None:
         backend = block.moe_runner_backend
         ok = block._qwen4_router_ok = (
-            block.num_fused_shared_experts == int(fused)
+            block.num_fused_shared_experts == 1
             and get_parallel().moe_ep_size == 1
             and (backend.is_auto() or backend.is_aiter())
             and cfg.top_k == R.Q4_TOPK
@@ -352,14 +351,9 @@ def _qwen4_router_topk_output(block, hidden_states):
             and gw.dtype == torch.bfloat16
             and gw.shape == (R.Q4_E, R.Q4_DIM)
             and gw.is_contiguous()
-            and (
-                not fused
-                or (
-                    sw.dtype == torch.bfloat16
-                    and sw.shape == (1, R.Q4_DIM)
-                    and sw.is_contiguous()
-                )
-            )
+            and sw.dtype == torch.bfloat16
+            and sw.shape == (1, R.Q4_DIM)
+            and sw.is_contiguous()
             and not envs.SGLANG_SIMULATE_UNIFORM_EXPERTS.get()
             and not envs.SGLANG_SIMULATE_ROUND_ROBIN_EXPERTS.get()
             and not is_expert_remapping_enabled()
@@ -813,12 +807,10 @@ class Qwen2MoeSparseMoeBlock(nn.Module):
         *,
         defer_finalize: bool = False,
     ):
-        if _use_aiter and not defer_finalize:
-            topk_output = None
-            if self.enable_shared_expert_fusion:
-                topk_output = _smallm_router_topk_output(self, hidden_states)
-            if topk_output is None:
-                topk_output = _qwen4_router_topk_output(self, hidden_states)
+        if _use_aiter and self.enable_shared_expert_fusion and not defer_finalize:
+            topk_output = _smallm_router_topk_output(
+                self, hidden_states
+            ) or _qwen4_router_topk_output(self, hidden_states)
             if topk_output is not None:
                 return self.experts(hidden_states, topk_output)
         # router_logits: (num_tokens, n_experts)
