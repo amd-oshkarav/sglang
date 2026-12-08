@@ -1159,6 +1159,10 @@ class Envs:
     # Qwen4-Exp HC sites with <= 128 rows on gfx950: fold the per-branch norm and the
     # inject GEMV into a FlyDSL mix. Off by default: not bit-exact (~1 bf16 ulp).
     SGLANG_ROCM_OPT_QWEN4_FUSED_HC = EnvBool(False)
+    # Qwen4-Exp HC sites with prefill-sized row counts on HIP: norm, down projection,
+    # SiLU and inject gate in one pass, with no normed copy of the residual.
+    # Off by default: not bit-exact (FP32 logits and SiLU instead of BF16).
+    SGLANG_ROCM_OPT_QWEN4_HC_PREFILL = EnvBool(False)
     # Fuse MiniMax-M3 main/index QK norm + RoPE with main KV and index-K cache
     # insertion. Requires an AITER build with the fp8_e4m3_unit cache contract.
     # Enabled by default for supported configurations; set to 0 to disable.
