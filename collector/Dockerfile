@@ -1,0 +1,31 @@
+# collector_261208_qwen_4_n51915: the 20261207 SGLang ROCm nightly with the 6 Qwen4 day-0 PRs and a port of sgl-project/sglang#51915 (the n51915 base of qwen4/Qwen4-35B-A3B-Quark-MXFP4/uplift_261207). No AITER change.
+# The SGLang tree of the base is a git checkout at SGLANG_BASE and an editable install. The build checks out SGLANG_REV
+# of this branch in that tree. The changes are Python only, so nothing is rebuilt.
+# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_4_n51915 collector/
+ARG BASE_IMAGE=lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261207@sha256:9917a41254b59a77e7c5dd98da940f2de1052f42350084c46784a887ab2154a8
+FROM ${BASE_IMAGE}
+ARG BASE_IMAGE
+ARG SGLANG_BASE=ed38c9bb8bee73240f86fadb3f87cc0fd90c024c
+ARG AITER_REV=09497204a230a265b419f27965563ed5325c9562
+ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
+ARG SGLANG_BRANCH=collector_261208_qwen_4_n51915
+ARG SGLANG_REV=41c29f05bb16cb636ad08e2991dfba2714195d00
+LABEL ai.amd.base_image="${BASE_IMAGE}" ai.amd.sglang="${SGLANG_REPO}@${SGLANG_REV}" ai.amd.sglang_base="${SGLANG_BASE}" \
+      ai.amd.aiter="${AITER_REV}"
+
+RUN set -eux; \
+    git config --global --add safe.directory '*'; \
+    cd /sgl-workspace/sglang; \
+    test "$(git rev-parse HEAD)" = "${SGLANG_BASE}"; \
+    test -z "$(git status --porcelain --untracked-files=no)"; \
+    test "$(git -C /sgl-workspace/aiter rev-parse HEAD)" = "${AITER_REV}"; \
+    python3 -c "import sglang, pathlib; assert pathlib.Path(sglang.__file__).resolve().parents[2] == pathlib.Path('/sgl-workspace/sglang')"; \
+    git fetch --no-tags "${SGLANG_REPO}" "${SGLANG_BRANCH}"; \
+    git checkout -f "${SGLANG_REV}"; \
+    test "$(git rev-parse HEAD)" = "${SGLANG_REV}"; \
+    git merge-base --is-ancestor "${SGLANG_BASE}" HEAD; \
+    test -f python/sglang/srt/function_call/qwen4_detector.py; \
+    grep -q '^class Qwen4MoeConfig(' python/sglang/srt/configs/qwen4_exp.py; \
+    grep -q 'def init_qsa_truncation_align(self):' python/sglang/srt/managers/scheduler.py; \
+    python3 -c "import sglang.srt.configs.qwen4_exp"; \
+    python3 -m pip list --format=freeze > /sgl-workspace/pip_freeze.txt
