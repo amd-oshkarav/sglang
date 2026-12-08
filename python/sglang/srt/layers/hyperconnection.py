@@ -39,6 +39,10 @@ def _hc_gate_stream(device: int) -> torch.cuda.Stream:
     return torch.cuda.Stream(device=device)
 
 
+# From here SGLANG_ROCM_OPT_QWEN4_HC_PREFILL takes the HC site on HIP.
+_HC_PREFILL_MIN_ROWS = 2048
+
+
 class HyperConnectionConfig(msgspec.Struct, frozen=True):
     hc_count: int = 4
     hidden_size: int = 64
@@ -189,6 +193,16 @@ class GatedResidual(nn.Module):
             )
         self._fused_hc_weights = None
         self._fused_hc_weight_key = None
+        # Prefill-sized HIP sites (hc_prefill.py): the mix hands its combine the
+        # inject logits, and the combine hands the next mix per-branch sums of squares.
+        self._hc_prefill_ok = (
+            use_mix
+            and config.hc_per_branch_norm
+            and torch.version.hip is not None
+            and envs.SGLANG_ROCM_OPT_QWEN4_HC_PREFILL.get()
+        )
+        self._hc_prefill_weights = None
+        self._hc_prefill_weight_key = None
 
         self._gate_stream = None
         if use_combine:
@@ -321,6 +335,63 @@ class GatedResidual(nn.Module):
         # The fused combine never reads the normed slot.
         return mixed_input, (hyper_input, hyper_input, inject_logits)
 
+    def _hc_prefill_rows(self, hyper_input: torch.Tensor) -> bool:
+        """mix and combine of one site take the same decision on the same input."""
+        if not (
+            self._hc_prefill_ok
+            and hyper_input.shape[0] >= _HC_PREFILL_MIN_ROWS
+            and not torch.compiler.is_compiling()
+        ):
+            return False
+        from sglang.kernels.ops.elementwise.hc_prefill import hc_prefill_supported
+
+        return hc_prefill_supported(
+            hyper_input,
+            self.input_mix_weight_down.weight,
+            self.input_mix_weight_up.weight,
+            self.hc_count,
+            self.hidden_size,
+        )
+
+    def _hc_prefill_mix(self, hyper_input, prepared_norm):
+        from sglang.kernels.ops.elementwise.hc_prefill import (
+            fold_down_weight,
+            hc_prefill_mix,
+        )
+
+        down = self.input_mix_weight_down.weight
+        up = self.input_mix_weight_up.weight
+        norm = self.hc_norm.weight
+        inject = self.block_inject_weight
+        inject = None if inject is None else inject.weight
+        key = (
+            weight_cache_key(down, up),
+            weight_cache_key(norm, norm if inject is None else inject),
+        )
+        if self._hc_prefill_weight_key != key:
+            self._hc_prefill_weights = fold_down_weight(
+                norm, down, inject, self.hc_count, self.hidden_size
+            )
+            self._hc_prefill_weight_key = key
+        # Only hc_prefill_combine hands a mix [rows, HC] FP32 sums of squares.
+        sumsq = prepared_norm
+        if sumsq is not None and (
+            sumsq.dtype != torch.float32
+            or sumsq.shape != (hyper_input.shape[0], self.hc_count)
+        ):
+            sumsq = None
+        mixed_input, inject_logits = hc_prefill_mix(
+            hyper_input,
+            sumsq,
+            norm,
+            self._hc_prefill_weights,
+            up,
+            self.hc_norm.variance_epsilon,
+            self.hc_count,
+            self.hidden_size,
+        )
+        return mixed_input, (hyper_input, hyper_input, inject_logits)
+
     def mix(
         self,
         hyper_input: torch.Tensor,
@@ -337,6 +408,8 @@ class GatedResidual(nn.Module):
                 (*hyper_input.shape[:-1], self.hidden_size), dtype=self.params_dtype
             )
             return mixed_input, (hyper_input, hyper_input, None)
+        if self._hc_prefill_rows(hyper_input):
+            return self._hc_prefill_mix(hyper_input, prepared_norm)
         if (
             self._fused_hc_ok
             and not torch.compiler.is_compiling()
@@ -468,6 +541,17 @@ class GatedResidual(nn.Module):
         Pass ``next_norm`` only when no PLE or other update touches the residual first.
         """
         hyper_input, _, partials = residuals
+        if self._hc_prefill_rows(hyper_input):
+            from sglang.kernels.ops.elementwise.hc_prefill import hc_prefill_combine
+
+            return hc_prefill_combine(
+                block_output.contiguous(),
+                hyper_input,
+                partials,
+                self.hc_count,
+                self.hidden_size,
+                want_sumsq=next_norm is not None,
+            )
         # Fused mix: partials are [M, HC] inject logits; SM100: [M, 8, 4] gate partials.
         # This check tells them apart only because ROCm never sets _gate_stream.
         if self._fused_hc_ok and partials is not None:
@@ -527,6 +611,17 @@ class GatedResidual(nn.Module):
         residuals: tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]],
     ) -> torch.Tensor:
         hyper_input, hyper_input_normed, partials = residuals
+        if self._hc_prefill_rows(hyper_input):
+            from sglang.kernels.ops.elementwise.hc_prefill import hc_prefill_combine
+
+            return hc_prefill_combine(
+                block_output.contiguous(),
+                hyper_input,
+                partials,
+                self.hc_count,
+                self.hidden_size,
+                want_sumsq=False,
+            )[0]
         if self._fused_hc_ok and partials is not None:
             from sglang.kernels.ops.gemm.hc_fused_flydsl import hc_apply_inject
 
