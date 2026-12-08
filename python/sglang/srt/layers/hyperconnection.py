@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import msgspec
 import torch
@@ -32,6 +32,14 @@ _HIP_COMBINE_NORM_MAX_ROWS = 512
 # From here the BLAS + fused-epilogue mix beats the torch.compile one on MI355X
 # (87 vs 129 us at 4096 rows; 44 vs 39 us at 1024).
 _HIP_PREFILL_MIX_MIN_ROWS = 2048
+
+
+class HcPremixed(NamedTuple):
+    """The next site's mix, computed by the combine that produced ``residual``."""
+
+    residual: torch.Tensor
+    mixed: torch.Tensor
+    inject_logits: Optional[torch.Tensor]
 
 
 @lru_cache(None)
@@ -327,11 +335,24 @@ class GatedResidual(nn.Module):
         prepared_norm: Optional[torch.Tensor] = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]:
         """``prepared_norm`` is whatever ``combine_and_normalize`` returned for
-        ``hyper_input``: on the fused path, the [M, HC * NP] FP32 partial sums of
-        squares from ``hc_apply_inject``; otherwise, ``hc_norm(hyper_input)``.
-        None makes ``mix`` compute whichever one its path needs.
+        ``hyper_input``: on the fused path, an ``HcPremixed`` or the [M, HC * NP] FP32
+        partial sums of squares from ``hc_apply_inject``; otherwise,
+        ``hc_norm(hyper_input)``. None makes ``mix`` compute whichever one its path
+        needs.
         """
         assert hyper_input.shape[-1] == self.hc_count * self.hidden_size
+        if isinstance(prepared_norm, HcPremixed):
+            premixed = prepared_norm.residual
+            if (
+                premixed.data_ptr() == hyper_input.data_ptr()
+                and premixed.shape == hyper_input.shape
+            ):
+                return prepared_norm.mixed, (
+                    hyper_input,
+                    hyper_input,
+                    prepared_norm.inject_logits,
+                )
+            prepared_norm = None
         if hyper_input.shape[0] == 0:
             mixed_input = hyper_input.new_empty(
                 (*hyper_input.shape[:-1], self.hidden_size), dtype=self.params_dtype
@@ -459,19 +480,39 @@ class GatedResidual(nn.Module):
         block_output: torch.Tensor,
         residuals: tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]],
         next_norm: Optional[GroupedGemmaRMSNorm],
+        next_mix: Optional["GatedResidual"] = None,
     ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
         """Return the combined residual and the next ``mix``'s ``prepared_norm``.
 
-        That is the [M, HC * NP] FP32 partial sums of squares on the fused path,
-        ``next_norm`` of the BF16-rounded residual on the decode combine-norm path,
-        and None otherwise or when ``next_norm`` is None.
-        Pass ``next_norm`` only when no PLE or other update touches the residual first.
+        That is the next site's ``HcPremixed`` or the [M, HC * NP] FP32 partial sums
+        of squares on the fused path, ``next_norm`` of the BF16-rounded residual on the
+        decode combine-norm path, and None otherwise or when ``next_norm`` is None.
+        Pass ``next_norm`` (and ``next_mix``, the site that owns it) only when no PLE
+        or other update touches the residual first.
         """
         hyper_input, _, partials = residuals
         # Fused mix: partials are [M, HC] inject logits; SM100: [M, 8, 4] gate partials.
         # This check tells them apart only because ROCm never sets _gate_stream.
         if self._fused_hc_ok and partials is not None:
-            from sglang.kernels.ops.gemm.hc_fused_flydsl import hc_apply_inject
+            from sglang.kernels.ops.gemm.hc_fused_flydsl import (
+                hc_apply_inject,
+                hc_combine_mix,
+            )
+
+            if (
+                next_norm is not None
+                and next_mix is not None
+                and next_mix._fused_hc_ok
+                and next_mix.hc_norm is next_norm
+                and not torch.compiler.is_compiling()
+            ):
+                out, mixed, inject_logits = hc_combine_mix(
+                    h=hyper_input,
+                    y=block_output.contiguous(),
+                    g=partials,
+                    weights=next_mix._fused_weights(),
+                )
+                return out, HcPremixed(out, mixed, inject_logits)
 
             out, sumsq = hc_apply_inject(
                 h=hyper_input, y=block_output.contiguous(), g=partials
