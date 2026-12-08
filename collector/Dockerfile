@@ -11,7 +11,7 @@ ARG AITER_REV=09497204a230a265b419f27965563ed5325c9562
 ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
 ARG SGLANG_BRANCH=collector_261208_qwen_4_stack2_n_k1
 ARG BASE_DIRTY="python/pyproject.toml python/sglang/kernels/aot/pyproject.toml python/sglang/kernels/aot/pyproject_rocm.toml"
-ARG SGLANG_REV=979a5db2058eca36034b3f2b03a9f6bf18901642
+ARG SGLANG_REV=e19d1b65a2b7b39c8b8359c08a53a8667db48e8f
 ARG AITER_PR9276_HEAD=144b5fc70f842989e111ae014e57ab70dea6df65
 LABEL ai.amd.aiter_patch="https://github.com/ROCm/aiter/pull/9276@${AITER_PR9276_HEAD}"
 COPY aiter_pr9276.patch /tmp/aiter_pr9276.patch
