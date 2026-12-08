@@ -81,9 +81,13 @@ def _fused_site(hidden, rank, seed):
 
 @pytest.mark.parametrize("hidden,rank", _SHAPES)
 @pytest.mark.parametrize("rows", [1, 3, 24, 96, 128])
-def test_combine_mix_matches_separate_launches(rows, hidden, rank):
+def test_combine_mix_matches_separate_launches(rows, hidden, rank, monkeypatch):
+    from sglang.kernels.ops.gemm import hc_fused_flydsl
     from sglang.srt.layers.hyperconnection import HcPremixed
 
+    # Test the kernel at every row count, not only below the dispatch limit.
+    limit = hc_fused_flydsl.HC_COMBINE_MIX_MAX_ROWS
+    monkeypatch.setattr(hc_fused_flydsl, "HC_COMBINE_MIX_MAX_ROWS", 128)
     fused, nxt = _fused_site(hidden, rank, 0), _fused_site(hidden, rank, 1)
     branch_scale = torch.arange(1, 5, device="cuda", dtype=torch.float32)[:, None]
     h = (torch.randn(rows, 4, hidden, device="cuda") * branch_scale).flatten(1)
@@ -107,6 +111,9 @@ def test_combine_mix_matches_separate_launches(rows, hidden, rank):
         torch.testing.assert_close(m, m_ss, atol=0.02, rtol=0.02)
         # A premix of another residual is ignored.
         assert torch.equal(nxt.mix(out_ref.clone(), prepared_norm=pre)[0], m_ref)
+        monkeypatch.setattr(hc_fused_flydsl, "HC_COMBINE_MIX_MAX_ROWS", limit)
+        _, pre = fused.combine_and_normalize(y, res, nxt.hc_norm, nxt)
+        assert isinstance(pre, HcPremixed) == (rows <= limit)
 
 
 @pytest.mark.parametrize("hidden,rank", _SHAPES)
