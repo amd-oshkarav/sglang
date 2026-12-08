@@ -1,15 +1,15 @@
-# collector_261209_qwen_4_stack3_n_noap: stack v3 with no attention prepare (non-MTP): collector_261208_qwen_4_stack2_n_noap plus D-2 + E-1 v2 (MoE sort and router), K-1 (HC combine-mix, row limit 8) and the P-2 prefill HC site behind SGLANG_ROCM_OPT_QWEN4_HC_PREFILL (off by default).
+# collector_261209_qwen_4_stack3moe_n_noap: stack v3 with no attention prepare (non-MTP): collector_261208_qwen_4_stack2_n_noap plus D-2 + E-1 v2 (MoE sort and router), K-1 (HC combine-mix, row limit 8) and the P-2 prefill HC site behind SGLANG_ROCM_OPT_QWEN4_HC_PREFILL (off by default). With the P-4 and E257 decode MoE tuning of AITER (collector/aiter_moe_tune.patch).
 # The SGLang tree of the base is a git checkout at SGLANG_BASE and an editable install. The nightly build changed 3
 # packaging files in that tree (BASE_DIRTY). The build applies the diff SGLANG_BASE..SGLANG_REV of this branch on that
 # tree, as the tested layer build did. The changes are Python only, so nothing is rebuilt.
-# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261209_qwen_4_stack3_n_noap collector/
+# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261209_qwen_4_stack3moe_n_noap collector/
 ARG BASE_IMAGE=lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261207@sha256:9917a41254b59a77e7c5dd98da940f2de1052f42350084c46784a887ab2154a8
 FROM ${BASE_IMAGE}
 ARG BASE_IMAGE
 ARG SGLANG_BASE=ed38c9bb8bee73240f86fadb3f87cc0fd90c024c
 ARG AITER_REV=09497204a230a265b419f27965563ed5325c9562
 ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
-ARG SGLANG_BRANCH=collector_261209_qwen_4_stack3_n_noap
+ARG SGLANG_BRANCH=collector_261209_qwen_4_stack3moe_n_noap
 ARG BASE_DIRTY="python/pyproject.toml python/sglang/kernels/aot/pyproject.toml python/sglang/kernels/aot/pyproject_rocm.toml"
 ARG SGLANG_REV=ba3100f025677bfcf733520e28fbc5167d4f5ec6
 ARG AITER_PR9276_HEAD=144b5fc70f842989e111ae014e57ab70dea6df65
