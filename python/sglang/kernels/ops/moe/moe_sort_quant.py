@@ -29,12 +29,16 @@ MAX_TOKENS = 1024
 MAX_QUANT_TOKENS = 768
 # (experts, top-k, hidden) -> largest M the one launch takes: MiniMax-M3.1 (128 experts,
 # top-4) and Qwen4-35B-A3B, with (256 + 1, top-8 + 1) and without its fused shared expert
-QWEN4_MAX_TOKENS = 256
+# (MI355X, CUDA graph, with the stage1 MXFP4 quant: the one launch beats aiter's sort + quant
+# up to 192 tokens with the shared expert and 256 tokens without it)
 _SHAPE_MAX_TOKENS = {
     (128, 4, 6144): MAX_TOKENS,
-    (257, 9, 2048): QWEN4_MAX_TOKENS,
-    (256, 8, 2048): QWEN4_MAX_TOKENS,
+    (257, 9, 2048): 192,
+    (256, 8, 2048): 256,
 }
+# shape -> pairs (M * top-k) above which the one launch also beats moe_sorting_small's sort
+# (Qwen4 without the fused shared expert: 5.7 us against 8.5 us at M 16 and 13.7 us at M 28)
+_SHAPE_BEATS_SMALL_SORT = {(256, 8, 2048): 64}
 _EXPERTS_PER_CTA = 16
 _BUF_BLOCK = 4096
 
@@ -236,6 +240,17 @@ def moe_sort_quant_supported(
         and topk_weights.dtype == torch.float32
         and topk_ids.is_contiguous()
         and topk_weights.is_contiguous()
+    )
+
+
+def moe_sort_quant_preferred(topk_ids, topk_weights, num_experts, model_dim) -> bool:
+    """moe_sort_quant_supported, and faster than the small sort for this shape and M."""
+    m, topk = topk_ids.shape
+    pairs = _SHAPE_BEATS_SMALL_SORT.get((num_experts, topk, model_dim))
+    return (
+        pairs is not None
+        and m * topk > pairs
+        and moe_sort_quant_supported(topk_ids, topk_weights, num_experts, model_dim)
     )
 
 
