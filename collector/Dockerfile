@@ -1,0 +1,43 @@
+# collector_261208_qwen_4_stack2_n_noap: stack v2 with no attention-prepare fusion (no sgl-project/sglang#45529) on the n51915 base: the Quark shared-expert fusion patch, sgl-project/sglang#55191, sgl-project/sglang#44103 and ROCm/aiter#9276.
+# The SGLang tree of the base is a git checkout at SGLANG_BASE and an editable install. The build checks out SGLANG_REV
+# of this branch in that tree. The changes are Python only, so nothing is rebuilt.
+# Build: docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_4_stack2_n_noap collector/
+ARG BASE_IMAGE=lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261207@sha256:9917a41254b59a77e7c5dd98da940f2de1052f42350084c46784a887ab2154a8
+FROM ${BASE_IMAGE}
+ARG BASE_IMAGE
+ARG SGLANG_BASE=ed38c9bb8bee73240f86fadb3f87cc0fd90c024c
+ARG AITER_REV=09497204a230a265b419f27965563ed5325c9562
+ARG SGLANG_REPO=https://github.com/amd-oshkarav/sglang.git
+ARG SGLANG_BRANCH=collector_261208_qwen_4_stack2_n_noap
+ARG SGLANG_REV=07d00cd9d5e5de402b9bdd42cc45436222074aef
+ARG AITER_PR9276_HEAD=144b5fc70f842989e111ae014e57ab70dea6df65
+LABEL ai.amd.aiter_patch="https://github.com/ROCm/aiter/pull/9276@${AITER_PR9276_HEAD}"
+COPY aiter_pr9276.patch /tmp/aiter_pr9276.patch
+LABEL ai.amd.base_image="${BASE_IMAGE}" ai.amd.sglang="${SGLANG_REPO}@${SGLANG_REV}" ai.amd.sglang_base="${SGLANG_BASE}" \
+      ai.amd.aiter="${AITER_REV}"
+
+RUN set -eux; \
+    git config --global --add safe.directory '*'; \
+    cd /sgl-workspace/sglang; \
+    test "$(git rev-parse HEAD)" = "${SGLANG_BASE}"; \
+    test -z "$(git status --porcelain --untracked-files=no)"; \
+    test "$(git -C /sgl-workspace/aiter rev-parse HEAD)" = "${AITER_REV}"; \
+    python3 -c "import sglang, pathlib; assert pathlib.Path(sglang.__file__).resolve().parents[2] == pathlib.Path('/sgl-workspace/sglang')"; \
+    git fetch --no-tags "${SGLANG_REPO}" "${SGLANG_BRANCH}"; \
+    git checkout -f "${SGLANG_REV}"; \
+    test "$(git rev-parse HEAD)" = "${SGLANG_REV}"; \
+    git merge-base --is-ancestor "${SGLANG_BASE}" HEAD; \
+    test -f python/sglang/srt/function_call/qwen4_detector.py; \
+    grep -q '^class Qwen4MoeConfig(' python/sglang/srt/configs/qwen4_exp.py; \
+    grep -q 'def init_qsa_truncation_align(self):' python/sglang/srt/managers/scheduler.py; \
+    grep -q 'qwen4_moe checkpoint loads as Qwen4ExpConfig' python/sglang/srt/layers/quantization/quark/quark.py; \
+    grep -q '^def hc_combine_norm(' python/sglang/kernels/ops/elementwise/hc_triton.py; \
+    grep -q '^class FlyDSLFusedGDNKernel(FlyDSLGDNKernel):' python/sglang/srt/layers/attention/linear/kernels/gdn_flydsl.py; \
+    cd /sgl-workspace/aiter; \
+    git apply --check /tmp/aiter_pr9276.patch; \
+    git apply /tmp/aiter_pr9276.patch; \
+    test -f aiter/configs/model_configs/qwen4_35b_a3b_a4w4_tuned_fmoe.csv; \
+    rm -rf aiter/jit/module_moe_mxfp4_aux.so aiter/jit/build/module_moe_mxfp4_aux; \
+    rm /tmp/aiter_pr9276.patch; \
+    python3 -c "import sglang.srt.configs.qwen4_exp"; \
+    python3 -m pip list --format=freeze > /sgl-workspace/pip_freeze.txt
