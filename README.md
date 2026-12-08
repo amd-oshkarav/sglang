@@ -26,7 +26,7 @@ The SGLang nightly 20261208 plus the narrower online MXFP4 GDN gate: the GDN `in
 
 | Commit | PR | PR head used | Change | Port | State on main (2026-12-08) |
 | --- | --- | --- | --- | --- | --- |
-| `b873436953` | not opened; fork branch [`omirosh/sglang:rocm/qwen35-gdn-mxfp4-quantized-only`](https://github.com/omirosh/sglang/tree/rocm/qwen35-gdn-mxfp4-quantized-only) | `8376340943` | Online MXFP4 GDN only for a checkpoint with a `quant_config`, and a CPU test | full | not on main |
+| `b873436953` | [sglang#56410](https://github.com/sgl-project/sglang/pull/56410) | `8376340943` | Online MXFP4 GDN only for a checkpoint with a `quant_config`, and a CPU test | full | open (draft) |
 
 ## Server
 
