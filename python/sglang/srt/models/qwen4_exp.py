@@ -1686,6 +1686,7 @@ class _HCNorms:
 
     attn_input: Optional[torch.Tensor]
     next_norm: Optional[GroupedGemmaRMSNorm]
+    next_mix: Optional[GatedResidual] = None
     ffn_input: Optional[torch.Tensor] = None
     output: Optional[torch.Tensor] = None
 
@@ -1850,8 +1851,8 @@ class Qwen4ExpLayerExtensionMixin:
         self._decode_moe_comm = _prepare_decode_moe_comm(self.mlp)
 
     @contextmanager
-    def hc_norms(self, prepared_norm, next_norm):
-        norms = _HCNorms(prepared_norm, next_norm)
+    def hc_norms(self, prepared_norm, next_norm, next_mix=None):
+        norms = _HCNorms(prepared_norm, next_norm, next_mix)
         # A prepared norm can only follow its residual without row movement.
         self._hc_norms = (
             norms
@@ -1893,7 +1894,10 @@ class Qwen4ExpLayerExtensionMixin:
             return self.attn_hyper_connection.combine(hidden_states, residuals)
         hidden_states, self._hc_norms.ffn_input = (
             self.attn_hyper_connection.combine_and_normalize(
-                hidden_states, residuals, self.mlp_hyper_connection.hc_norm
+                hidden_states,
+                residuals,
+                self.mlp_hyper_connection.hc_norm,
+                self.mlp_hyper_connection,
             )
         )
         return hidden_states
@@ -1907,7 +1911,10 @@ class Qwen4ExpLayerExtensionMixin:
             return self.mlp_hyper_connection.combine(hidden_states, residuals)
         hidden_states, self._hc_norms.output = (
             self.mlp_hyper_connection.combine_and_normalize(
-                hidden_states, residuals, self._hc_norms.next_norm
+                hidden_states,
+                residuals,
+                self._hc_norms.next_norm,
+                self._hc_norms.next_mix,
             )
         )
         return hidden_states
@@ -2395,16 +2402,17 @@ class Qwen4ExpModel(Qwen3_5ForCausalLM):
                         next_ple.start_prefetch(
                             batch=ple_batch, forward_batch=forward_batch
                         )
-            next_norm = None
+            next_mix = None
             if i + 1 < self.end_layer:
                 next_layer = self.layers[i + 1]
                 if next_layer.ple is None:
-                    next_norm = next_layer.attn_hyper_connection.hc_norm
+                    next_mix = next_layer.attn_hyper_connection
             elif self.pp_group.is_last_rank:
-                next_norm = self.hyper_connection_mixer.hc_norm
+                next_mix = self.hyper_connection_mixer
+            next_norm = None if next_mix is None else next_mix.hc_norm
             with (
                 get_global_expert_distribution_recorder().with_current_layer(i),
-                layer.hc_norms(prepared_norm, next_norm) as norms,
+                layer.hc_norms(prepared_norm, next_norm, next_mix) as norms,
             ):
                 hidden_states = layer(
                     positions=positions,

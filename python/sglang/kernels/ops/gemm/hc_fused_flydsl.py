@@ -432,6 +432,8 @@ class HcFusedWeights:
         if pad:
             d = torch.cat([d, d.new_zeros(pad, k)])
         self.rp = d.shape[0]
+        # One 128-byte line per column-tile arrival counter of hc_combine_mix.
+        self.counters = torch.zeros(self.rp // 16 * 32, dtype=torch.int32, device=d.device)
         self.down = _pack(d.to(torch.bfloat16))
         interleaved = up.reshape(_HC, k // _HC, r).permute(1, 0, 2).reshape(k, r)
         self.up = _pack(interleaved.contiguous())
@@ -573,9 +575,240 @@ def hc_apply_inject(h, y, g):
     return out[:m], ss[:m]
 
 
+def _global_ptr(tensor, offset, dtype):
+    # Device-scope accesses need a naturally aligned global pointer.
+    return fx.recast_iter(
+        fx.PointerType.get(dtype.ir_type, fx.AddressSpace.Global, dtype.width // 8),
+        fx.get_iter(tensor) + fx.Int32(offset),
+    )
+
+
+def _publish(tensor, offset, value):
+    """FP32 store that a CTA on another XCD can read with ``_gather``."""
+    fx.generic_store(
+        _global_ptr(tensor, offset, fx.Float32),
+        fx.Float32(value),
+        memory_order=fx.AtomicOrdering.Monotonic,
+        syncscope=fx.rocdl.SyncScope.Agent,
+    )
+
+
+def _gather(tensor, offset):
+    return fx.Float32(
+        fx.generic_load(
+            _global_ptr(tensor, offset, fx.Float32),
+            dtype=fx.Float32,
+            memory_order=fx.AtomicOrdering.Monotonic,
+            syncscope=fx.rocdl.SyncScope.Agent,
+        )
+    )
+
+
+@flyc.kernel
+def _hc_combine_down_fused(
+    H: fx.Tensor,
+    Y: fx.Tensor,
+    GI: fx.Tensor,
+    HO: fx.Tensor,
+    W: fx.Tensor,
+    P: fx.Tensor,
+    SS: fx.Tensor,
+    C: fx.Tensor,
+    T: fx.Tensor,
+    G: fx.Tensor,
+    SC: fx.Tensor,
+    M: fx.Constexpr[int],
+    R: fx.Constexpr[int],
+    RL: fx.Constexpr[int],
+    NI: fx.Constexpr[int],
+    NIP: fx.Constexpr[int],
+    K: fx.Constexpr[int],
+    SPLIT: fx.Constexpr[int],
+    EPS: fx.Constexpr[float],
+):
+    """Combine of one site, then down and reduce of the next, in one launch.
+
+    Each CTA (nt, sp) builds its split of HO = H + Y * 2 sigmoid(GI / HC) as
+    ``_hc_inject_fused`` does, runs ``_hc_down_fused`` on it and publishes the split-K
+    partials and the split's sums of squares of HO. CTAs nt == 0 also write HO. The
+    last CTA of column tile nt to arrive reduces the tile as ``_hc_reduce_fused``
+    does and resets the tile's counter C[nt * 32], so the counters stay zero across
+    launches and graph replays. Grid (R / 16, SPLIT), one wave per CTA.
+    """
+    lane = gpu.thread_id("x") % 64
+    nt = gpu.block_id("x")
+    sp = gpu.block_id("y")
+    h = fx.rocdl.make_buffer_tensor(H, max_size=False)
+    y = fx.rocdl.make_buffer_tensor(Y, max_size=False)
+    gi = fx.rocdl.make_buffer_tensor(GI, max_size=False)
+    ho = fx.rocdl.make_buffer_tensor(HO, max_size=False)
+    w = fx.rocdl.make_buffer_tensor(W, max_size=False)
+    t_out = fx.rocdl.make_buffer_tensor(T, max_size=False)
+    g_out = fx.rocdl.make_buffer_tensor(G, max_size=False)
+    sc_out = fx.rocdl.make_buffer_tensor(SC, max_size=False)
+    row_a = lane % 16
+    mt = (M + _MFMA_M - 1) // _MFMA_M
+    steps = K // SPLIT // 32
+    k0 = sp * steps
+    hs = K // _HC
+    per = SPLIT // _HC
+    # A split never straddles two branches.
+    branch = sp // per
+
+    gates = []
+    for t in range_constexpr(mt):
+        gl = _load(gi, (t * _MFMA_M + row_a) * NIP + branch, 1, fx.Float32)[0]
+        gate = fx.Float32(2.0) * _sigmoid(gl * fx.Float32(1.0 / _HC))
+        gates.append(fx.Vector.from_elements([gate] * 8, fx.Float32))
+
+    accs = [fx.Vector.filled(4, 0.0, fx.Float32)] * mt
+    sqs = [fx.Float32(0.0)] * mt
+    for g in range_constexpr(0, steps, _PREFETCH):
+        bvs = []
+        for ki in range_constexpr(g, min(g + _PREFETCH, steps)):
+            bvs.append(
+                _load(w, (nt * (K // 32) + k0 + ki) * _FRAG + lane * 8, 8, fx.BFloat16)
+            )
+        for j in range_constexpr(len(bvs)):
+            kcol = (k0 + g + j) * 32 + lane // 16 * 8
+            for t in range_constexpr(mt):
+                row = t * _MFMA_M + row_a
+                # Rows past the inputs read as zero, so HO is zero there too.
+                hv = _load(h, row * K + kcol, 8, fx.BFloat16).to(fx.Float32)
+                yv = _load(y, row * hs + kcol - branch * hs, 8, fx.BFloat16)
+                av = (hv + yv.to(fx.Float32) * gates[t]).to(fx.BFloat16)
+                if nt == 0:
+                    if row < M:
+                        _store8(ho, row * K + kcol, av)
+                af = av.to(fx.Float32)
+                for e in range_constexpr(8):
+                    sqs[t] = sqs[t] + af[e] * af[e]
+                accs[t] = _mfma(av, bvs[j], accs[t])
+    for t in range_constexpr(mt):
+        for i in range_constexpr(4):
+            row = t * _MFMA_M + lane // 16 * 4 + i
+            col = nt * 16 + lane % 16
+            if row < M:
+                _publish(P, (sp * M + row) * R + col, accs[t][i])
+        sq = sqs[t]
+        # The 4 lanes holding a row's four 8-column groups are 16 apart.
+        for shift in range_constexpr(2):
+            peer = gpu.shuffle(sq, fx.Int32(16 << shift), fx.Int32(64), mode="xor")
+            sq = sq + fx.Float32(peer)
+        row = t * _MFMA_M + row_a
+        if (lane < 16) & (row < M):
+            _publish(SS, (nt * M + row) * SPLIT + sp, sq)
+
+    # Retired device-scope stores are visible to every CTA before the arrival.
+    fx.rocdl.s_waitcnt(vmcnt=0)
+    counter = _global_ptr(C, nt * 32, fx.Int32)
+    arrived = fx.Int32(0)
+    if lane == 0:
+        arrived = fx.Int32(
+            fx.atomic_add(counter, fx.Int32(1), syncscope=fx.rocdl.SyncScope.Agent)
+        )
+    arrived = fx.Int32(fx.rocdl.readfirstlane(fx.Int32.ir_type, arrived))
+    if arrived == SPLIT - 1:
+        if lane == 0:
+            fx.generic_store(
+                counter,
+                fx.Int32(0),
+                memory_order=fx.AtomicOrdering.Monotonic,
+                syncscope=fx.rocdl.SyncScope.Agent,
+            )
+        c = fx.Int32(nt * 16 + lane % 16)
+        tile = fx.Int32(nt * M)
+        for rr in range(fx.Int32(lane // 16), fx.Int32(M), fx.Int32(4)):
+            r = fx.Int32(rr)
+            acc = fx.Float32(0.0)
+            for b in range_constexpr(_HC):
+                total = fx.Float32(0.0)
+                for s in range_constexpr(b * per, (b + 1) * per):
+                    total = total + _gather(SS, (tile + r) * SPLIT + s)
+                scale = fx.Float32(1.0) / math.sqrt(
+                    total * fx.Float32(_HC / K) + fx.Float32(EPS)
+                )
+                part = fx.Float32(0.0)
+                for s in range_constexpr(b * per, (b + 1) * per):
+                    part = part + _gather(P, (s * M + r) * R + c)
+                acc = acc + part * scale
+                if c == b:
+                    _store(sc_out, r * _HC + b, scale, fx.Float32)
+            v = acc * fx.Float32(1.0 / _HC)
+            v = v * _sigmoid(v)
+            if c < RL:
+                _store(t_out, r * RL + c, v.to(fx.BFloat16), fx.BFloat16)
+            if const_expr(NI > 0):
+                if (c >= RL) & (c < RL + NI):
+                    _store(g_out, r * NI + c - RL, acc, fx.Float32)
+
+
+@flyc.jit
+def _launch_combine(
+    H: fx.Tensor,
+    Y: fx.Tensor,
+    GI: fx.Tensor,
+    HO: fx.Tensor,
+    D: fx.Tensor,
+    U: fx.Tensor,
+    W1: fx.Tensor,
+    P: fx.Tensor,
+    SS: fx.Tensor,
+    C: fx.Tensor,
+    T: fx.Tensor,
+    G: fx.Tensor,
+    SC: fx.Tensor,
+    O: fx.Tensor,
+    M: fx.Constexpr[int],
+    K: fx.Constexpr[int],
+    R: fx.Constexpr[int],
+    RL: fx.Constexpr[int],
+    NI: fx.Constexpr[int],
+    NIP: fx.Constexpr[int],
+    S: fx.Constexpr[int],
+    EPS: fx.Constexpr[float],
+    stream: fx.Stream,
+):
+    _hc_combine_down_fused(
+        H, Y, GI, HO, D, P, SS, C, T, G, SC, M, R, RL, NI, NIP, K, S, EPS
+    ).launch(grid=(R // 16, S), block=(64,), stream=stream)
+    _hc_up_fused(T, U, HO, SC, W1, O, M, K, RL).launch(
+        grid=(K // (16 * _UP_WAVES),), block=(64 * _UP_WAVES,), stream=stream
+    )
+
+
+def hc_combine_mix(h, y, g, weights: HcFusedWeights):
+    """``hc_apply_inject`` of one site and ``hc_fused_mix`` of the next site on the
+    combined residual, in 2 launches instead of 4.
+
+    Returns (combined [M, K] BF16, the next site's mixed [M, K/HC] BF16, the next
+    site's inject logits [M, NI] FP32 or None)."""
+    m, k = h.shape
+    if k % (_HC * _INJECT_BLOCK) or g.shape != (m, _HC) or y.shape != (m, k // _HC):
+        raise ValueError("unsupported fused HC combine shape")
+    mb = _bucket_rows(m)
+    dev = h.device
+    f32 = torch.float32
+    ho = torch.empty((mb, k), device=dev, dtype=h.dtype)
+    p = torch.empty((_SPLIT_K, mb, weights.rp), device=dev, dtype=f32)
+    ss = torch.empty((weights.rp // 16, mb, _SPLIT_K), device=dev, dtype=f32)
+    t = torch.empty((mb, weights.r), device=dev, dtype=h.dtype)
+    g_next = torch.empty((mb, max(weights.ni, 1)), device=dev, dtype=f32)
+    sc = torch.empty((mb, _HC), device=dev, dtype=f32)
+    out = torch.empty((mb, k // _HC), device=dev, dtype=h.dtype)
+    constexprs = (mb, k, weights.rp, weights.r, weights.ni, g.shape[1], _SPLIT_K, weights.eps)
+    _dispatch(
+        _launch_combine, constexprs,
+        h, y, g, ho, weights.down, weights.up, weights.w1, p, ss, weights.counters,
+        t, g_next, sc, out, *constexprs, torch.cuda.current_stream(dev),
+    )  # fmt: skip
+    return ho[:m], out[:m], (g_next[:m] if weights.ni else None)
+
+
 def prewarm_hc_fused(weights: HcFusedWeights, k, device):
-    """Compile one weight shape for every row bucket, with both sums-of-squares sources
-    and, given inject rows, the combine. FlyDSL caches the kernels on disk."""
+    """Compile one weight shape for every row bucket, with both sums-of-squares sources,
+    given inject rows the combine, and the combine fused with this site's mix. FlyDSL
+    caches the kernels on disk."""
     f32 = torch.float32
     for m in HC_FUSED_ROW_BUCKETS:
         h = torch.zeros((m, k), device=device, dtype=torch.bfloat16)
@@ -584,3 +817,7 @@ def prewarm_hc_fused(weights: HcFusedWeights, k, device):
         hc_fused_mix(h, weights, sumsq=sumsq)
         if g is not None:
             hc_apply_inject(h, h.new_zeros((m, k // _HC)), g)
+        # This site as the next site of an inject combine.
+        hc_combine_mix(
+            h, h.new_zeros((m, k // _HC)), torch.zeros((m, _HC), device=device, dtype=f32), weights
+        )
