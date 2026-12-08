@@ -8,4 +8,4 @@ Uplift plan v2 item D-3 of Qwen4-35B-A3B-Quark-MXFP4 on MI355X (`qwen4/Qwen4-35B
   - Patch: `SGLANG_ROCM_FUSED_ATTN_PREP=1` turns on the sglang#45529 path. `SGLANG_ROCM_GDN_FUSED_PROJ_CONV=1` opens the fused GDN decode in-proj + Conv1D path on HIP, with the 0-row guard of [sglang#55318](https://github.com/sgl-project/sglang/pull/55318). Both are off by default.
 - With no env, the image runs the code of its start branch.
 - Build: `docker build --network=host -t amdsiloai/sglang-private:collector_261208_qwen_4_n51915_d3 collector/`.
-- Image: not built yet. The digest and `collector/pip_freeze.txt` come after the node test.
+- Image: `amdsiloai/sglang-private:collector_261208_qwen_4_n51915_d3@sha256:7811d6ed06d986bde1802a0544df6b060377012fa4b796cbd4193006913ef265`, built and tested on `crsuse2-m2m-v3-058` (job 395456), pushed 2026-12-08 22:54 Helsinki. The versions are those of the start branch: the change is Python only. `collector/pip_freeze.txt` is the `pip list` of the image.
