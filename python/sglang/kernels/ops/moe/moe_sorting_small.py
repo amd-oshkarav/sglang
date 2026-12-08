@@ -880,8 +880,13 @@ def apply_aiter_small_moe_sort_patch() -> bool:
             and hidden_states.dim() == 2
             and hidden_states.stride(-1) == 1
             and hidden_states.shape[-1] % 512 == 0
-            # _small_sort_supported applies the per-shape limit
-            and topk_ids.numel() <= _KIMI_K3_SMALL_SORT_MAX_PAIRS
+            # _small_sort_supported and moe_sort_quant_supported apply the per-shape limit
+            and (
+                topk_ids.numel() <= _KIMI_K3_SMALL_SORT_MAX_PAIRS
+                or moe_sort_quant_supported(
+                    topk_ids, topk_weight, w1.shape[0], hidden_states.shape[-1]
+                )
+            )
         )
         q_dtype_a = (
             stage1_quant_dtype(hidden_states, w1, topk_ids, args, kwargs)
@@ -1023,10 +1028,12 @@ def apply_aiter_small_moe_sort_patch() -> bool:
                 moe_buf if addend is None else addend,
             )
         fp4_input = _pending_fp4_input.get()
-        if (
-            unmasked_sort
-            and model_dim == 6144
-            and moe_sort_quant_supported(topk_ids, topk_weights, int(num_experts))
+        # the separated-SwiGLU input, else the stage1 input of an fp4 silu/gelu MoE
+        sort_quant_input = fp4_input
+        if sort_quant_input is None and _pending_quant_fp4.get():
+            sort_quant_input = _pending_quant_input.get()
+        if unmasked_sort and moe_sort_quant_supported(
+            topk_ids, topk_weights, int(num_experts), int(model_dim)
         ):
             M = topk_ids.shape[0]
             moe_buf = torch.empty(
@@ -1034,7 +1041,7 @@ def apply_aiter_small_moe_sort_patch() -> bool:
                 dtype=moebuf_dtype,
                 device=topk_ids.device,
             )
-            quant_input = fp4_input if M <= MAX_QUANT_TOKENS else None
+            quant_input = sort_quant_input if M <= MAX_QUANT_TOKENS else None
             sorted_ret = moe_sort_quant(
                 topk_ids,
                 topk_weights,
