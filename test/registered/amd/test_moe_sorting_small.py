@@ -419,20 +419,32 @@ class TestMoeSortQuantQwen4(TestMoeSortQuant):
     E, TOPK, DIM = 257, 9, 2048
     SHARED = True
     QUANT_CASES = ((29, 32, 0), (64, 32, 0), (64, 16, 9), (128, 64, 0), (256, 32, 0))
-    HANDOFF_M = 256
+    HANDOFF_M = 192
+    MAX_M = 192
+    # largest M that keeps moe_sorting_small's sort, or None when that sort always wins
+    SMALL_SORT_MAX_M = None
 
     def test_patched_sort_hands_its_quant_to_aiter(self):
         self._check_handoff(self.S._pending_quant_input)
 
     def test_shape_gate(self):
-        from sglang.kernels.ops.moe.moe_sort_quant import moe_sort_quant_supported
+        from sglang.kernels.ops.moe.moe_sort_quant import (
+            moe_sort_quant_preferred,
+            moe_sort_quant_supported,
+        )
 
-        for m, ok in ((1, True), (256, True), (257, False)):
+        for m, ok in ((1, True), (self.MAX_M, True), (self.MAX_M + 1, False)):
             ids, w = self._routing(m, m)
             self.assertEqual(
                 moe_sort_quant_supported(ids, w, self.E, self.DIM), ok, f"m={m}"
             )
         self.assertFalse(moe_sort_quant_supported(ids[:4], w[:4], self.E, 4096))
+        for m in (1, 8, 9, 32, self.MAX_M):
+            ids, w = self._routing(m, m)
+            small = self.SMALL_SORT_MAX_M is None or m <= self.SMALL_SORT_MAX_M
+            self.assertEqual(
+                moe_sort_quant_preferred(ids, w, self.E, self.DIM), not small, f"m={m}"
+            )
 
 
 class TestMoeSortQuantQwen4NoSharedFusion(TestMoeSortQuantQwen4):
@@ -440,6 +452,9 @@ class TestMoeSortQuantQwen4NoSharedFusion(TestMoeSortQuantQwen4):
 
     E, TOPK = 256, 8
     SHARED = False
+    HANDOFF_M = 256
+    MAX_M = 256
+    SMALL_SORT_MAX_M = 8
 
 
 if __name__ == "__main__":
