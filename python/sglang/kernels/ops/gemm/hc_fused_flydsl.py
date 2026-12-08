@@ -50,6 +50,9 @@ _INJECT_BLOCK = 512
 # The up kernel stages up to this many rows of its [M, R] operand in LDS.
 _MAX_ROWS = 128
 _ROW_TILES = _MAX_ROWS // _MFMA_M
+# Rows up to which hc_combine_mix beats hc_apply_inject + hc_fused_mix on MI355X (80 sites in
+# one HIP graph: 2.5% to 5% less at 1 to 4 rows, 2% more at 8, 58% more at 128).
+HC_COMBINE_MIX_MAX_ROWS = 4
 
 
 def _bucket_rows(m):
@@ -718,14 +721,14 @@ def _hc_combine_down_fused(
         tile = fx.Int32(nt * M)
         # All loads of the tile go out before the first use: one round trip, not four.
         rows, sss, ps = [], [], []
-        for i in range_constexpr(4):
+        for i in range_constexpr(min(4, (M + 3) // 4)):
             r = fx.Int32(row_t + lane // 16 + 4 * i)
             rows.append(r)
             # Rows past M read row M - 1 and store nothing.
             rc = fx.Int32((r < M).select(r, fx.Int32(M - 1)))
             sss.append([_gather(SS, (tile + rc) * SPLIT + s) for s in range_constexpr(SPLIT)])
             ps.append([_gather(P, (s * M + rc) * R + c) for s in range_constexpr(SPLIT)])
-        for i in range_constexpr(4):
+        for i in range_constexpr(len(rows)):
             r = rows[i]
             acc = fx.Float32(0.0)
             scales = []
