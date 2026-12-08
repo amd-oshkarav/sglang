@@ -24,8 +24,10 @@ GLM_E, GLM_TOPK = 288, 8
 _GLM_ARCHS = ("gfx950",)  # measured on MI355X only
 # (rows per block, tokens per GEMV pass, waves per block = max tokens): GLM_ROUTER instances in smallm_router.hip
 _GLM_VARIANTS = ((2, 4, 4), (2, 8, 8), (2, 8, 16))
-# Qwen4-35B-A3B: E256_D2048 instances in smallm_router.hip; 16 tokens = an MTP verify batch of 4 requests
-Q4_E, Q4_TOPK, Q4_DIM, Q4_MAX_TOK = 256, 8, 2048, 16
+# Qwen4-35B-A3B: E256_D2048 instances in smallm_router.hip (16 tokens). On MI355X in a CUDA graph the router
+# beats gate GEMM + topk_softmax + shared append up to 12 tokens, and loses to gate GEMM + topk_softmax alone
+Q4_E, Q4_TOPK, Q4_DIM, Q4_MAX_TOK = 256, 8, 2048, 12
+_Q4_KERNEL_TOK = 16  # MT of the E256_D2048 instances: the logits workspace rows
 Q4_ROWS = 2  # gate rows per block
 _Q4_ARCHS = ("gfx950",)
 _kernels: dict = {}
@@ -141,7 +143,9 @@ def qwen4_router(x, gate_weight, shared_gate_weight=None, scale=1.0, rows=None):
         if torch.cuda.is_current_stream_capturing():
             return None
         ws = _ws[key] = (
-            torch.empty(Q4_MAX_TOK * (Q4_E + 8), dtype=torch.float32, device=x.device),
+            torch.empty(
+                _Q4_KERNEL_TOK * (Q4_E + 8), dtype=torch.float32, device=x.device
+            ),
             torch.zeros(64 * 17, dtype=torch.int32, device=x.device),
         )
     if not _load():

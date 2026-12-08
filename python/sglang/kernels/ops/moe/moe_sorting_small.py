@@ -31,6 +31,7 @@ from sglang.kernels.ops.moe.moe_sort_quant import (
     MAX_QUANT_TOKENS,
     MAX_TOKENS,
     moe_sort_quant,
+    moe_sort_quant_preferred,
     moe_sort_quant_supported,
 )
 from sglang.kernels.ops.moe.moe_sort_quant_large import (
@@ -960,13 +961,20 @@ def apply_aiter_small_moe_sort_patch() -> bool:
         )
         zero_moe_buf = accumulate and addend is None
         unmasked_sort = plain_sort and expert_mask is None and num_local_tokens is None
-        if small_sort and _small_sort_supported(
-            topk_ids,
-            int(block_size),
-            expert_mask,
-            num_local_tokens,
-            int(num_experts),
-            emit_mx=_pending_quant_input.get() is not None,
+        sort_quant_first = unmasked_sort and moe_sort_quant_preferred(
+            topk_ids, topk_weights, int(num_experts), int(model_dim)
+        )
+        if (
+            small_sort
+            and not sort_quant_first
+            and _small_sort_supported(
+                topk_ids,
+                int(block_size),
+                expert_mask,
+                num_local_tokens,
+                int(num_experts),
+                emit_mx=_pending_quant_input.get() is not None,
+            )
         ):
             device = topk_ids.device
             M, topk = topk_ids.shape
