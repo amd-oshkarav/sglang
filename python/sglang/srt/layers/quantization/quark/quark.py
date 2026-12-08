@@ -320,6 +320,10 @@ _NAMED_MOE_LAYER = re.compile(
 _ONLINE_SHARED_EXPERT_MXFP4_MODEL_TYPES: tuple[str, ...] = (
     "qwen3_5_moe",
     "qwen3_5_moe_text",
+    # A qwen4_moe checkpoint loads as Qwen4ExpConfig, so hf_config.model_type is qwen4_exp.
+    "qwen4_exp",
+    "qwen4_moe",
+    "qwen4_moe_text",
 )
 
 
