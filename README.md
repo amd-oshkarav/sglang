@@ -9,4 +9,4 @@ Stack v3 of Qwen4-35B-A3B-Quark-MXFP4 on MI355X, uplift plan v2 round 2 (`qwen4/
   - P-2 (`collector_261208_qwen_4_p2_hcp_stack2_n_noap`): `8723a91b2e`.
 - P-2 acts only with `SGLANG_ROCM_OPT_QWEN4_HC_PREFILL=1` (prefill HC sites of 2048 rows or more). With no env, the image is stack v2 + D-2 + E-1 v2 + K-1.
 - Build: `docker build --network=host -t amdsiloai/sglang-private:collector_261209_qwen_4_stack3_n_noap collector/`.
-- Image: not built yet. The digest and `collector/pip_freeze.txt` come after the node test.
+- Image: `amdsiloai/sglang-private:collector_261209_qwen_4_stack3_n_noap@sha256:a0244af305a4d49dfd64ac9047ef48be6594e18cd0c92a7183a0fc0820e361ac`. Tested on `crsuse2-m2m-v3-058` (Crusoe job 395456): the 12-cell sweep of `stack3_261209` passed, then the push. Versions: `collector/pip_freeze.txt`.
