@@ -1,120 +1,56 @@
-# SGLang: Fast inference for LLMs and multimodal models
+# collector_261211_qwen_4_pr57263
 
-<p align="center" id="sglangtop">
-<img src="https://raw.githubusercontent.com/sgl-project/sglang/main/assets/logo.png" alt="SGLang" width="400">
-</p>
+The image for fresh numbers of [sglang#57263](https://github.com/sgl-project/sglang/pull/57263) (Qwen4 MXFP4 shared-expert fusion): the nightly ROCm image 20261211 with the head of that PR, and the TileLang of the nightly 20261208.
 
-<p align="center">
-  <a href="https://pypi.org/project/sglang/"><img src="https://img.shields.io/pypi/v/sglang?style=flat&amp;label=PyPI&amp;labelColor=555555&amp;color=orange" alt="PyPI version"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-green?style=flat&amp;labelColor=555555" alt="License: Apache 2.0"></a>
-  <a href="https://pypistats.org/packages/sglang"><img src="https://img.shields.io/pypi/dm/sglang?style=flat&amp;label=Downloads&amp;labelColor=555555&amp;color=blue" alt="PyPI downloads per month"></a>
-</p>
-
-<p align="center">
-  <a href="https://docs.sglang.io/">Docs</a> |
-  <a href="https://cookbook.sglang.io/">Cookbook</a> |
-  <a href="https://www.sglang.io/">Website</a> |
-  <a href="https://lmsys.org/blog/">Blog</a> |
-  <a href="https://slack.sglang.io/">Slack</a>
-</p>
-
-SGLang is an open-source inference framework for large language, vision-language, and diffusion models, optimized for agentic workloads, large-scale serving, and RL rollouts. [SGLang Diffusion](https://docs.sglang.io/docs/sglang-diffusion) is its built-in engine for image, video, audio, and action generation, included in this repository and the `sglang` Python package.
-
-👋 Get started below, or meet the community at [SGLang Events](https://www.sglang.io/events), including meetups, developer meetings, workshops, and office hours.
-
-> **[SGLang Summit 2026: Meet the builders of open AI](https://www.sglang.io/summit)**<br>
-> **Our flagship annual gathering · November 12–13 · San Francisco**
->
-> Go deep on inference, training, and AI hardware through technical talks, live demos, and hands-on workshops. Bring your deployment challenges and meet the engineers and researchers building the stack.
-
-## Get Started
-
-Pull the Docker image, which includes SGLang and its dependencies:
-
-```bash
-docker pull lmsysorg/sglang:latest
-```
-
-Alternatively, install SGLang in an activated Python environment with uv:
-
-```bash
-uv pip install --prerelease=allow sglang
-```
-
-Next, launch your model:
-
-- [Quickstart](https://docs.sglang.io/docs/get-started/quickstart): Run your first model and send a request.
-- [Cookbook](https://cookbook.sglang.io/): Choose your model and hardware to get a ready-to-run launch command.
-
-## Supported Hardware
-
-SGLang supports a wide range of GPUs, TPUs, NPUs, CPUs, and Apple Silicon platforms.
-
-| Platform | Representative hardware |
+| Item | Value |
 | --- | --- |
-| [NVIDIA](https://docs.sglang.io/docs/hardware-platforms/nvidia-gpus) | B200/B300/GB200/GB300; H100/H200/H800/H20; A100; RTX 30/40/50 series, RTX 6000 Ada / PRO 6000; DGX Spark, Jetson Orin |
-| [AMD](https://docs.sglang.io/docs/hardware-platforms/amd_gpu) | Instinct MI300X, MI325X, MI350X, MI355X |
-| [Google TPU](https://docs.sglang.io/docs/hardware-platforms/tpu) | v6e, v7; [SGLang-TorchTPU](https://github.com/sgl-project/sglang-torchtpu) / [SGL-JAX](https://github.com/sgl-project/sglang-jax) |
-| Intel ([GPU](https://docs.sglang.io/docs/hardware-platforms/xpu) / [CPU](https://docs.sglang.io/docs/hardware-platforms/cpu_server)) | Arc / Arc Pro B-Series GPUs, Xeon CPUs |
-| [Apple Silicon](https://docs.sglang.io/docs/hardware-platforms/apple_metal) | Macs via Metal / MLX |
-| [Huawei Ascend](https://docs.sglang.io/docs/hardware-platforms/ascend-npus/getting-started/installation) | A2, A3, 950PR/DT NPUs |
-| [Moore Threads](https://docs.sglang.io/docs/hardware-platforms/mthreads_gpu) | MTT S5000 GPUs |
+| Image | `amdsiloai/sglang-private:collector_261211_qwen_4_pr57263@sha256:4db30178a6b278585d0943daa3d370ef98948f744896f50584eac5d5fd5667d2` |
+| Base image | `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261211@sha256:e1814a511f7ef425a135479d73e0743b1b43e1c444ccfd51f307d3ebf14fa232` |
+| Build files | [`collector/`](collector/): [`Dockerfile`](collector/Dockerfile), [`pip_freeze.txt`](collector/pip_freeze.txt) |
+| Runs | Test: [MLflow parent](https://adb-4032599967441609.9.azuredatabricks.net/ml/experiments/1859104288454213/runs/60e413a38fd24f288e1343a1048a1ab6) of ITT YAML [`pr.yaml`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/blob/9dc4e522/qwen4/Qwen4-35B-A3B-Quark-MXFP4/pr57263_261211/arms_m15/pr.yaml). All arms: [`arms_m15/`](https://github.com/AMD-AGI/amd-silo-ai-tiger-teams-sglang/tree/9dc4e522/qwen4/Qwen4-35B-A3B-Quark-MXFP4/pr57263_261211/arms_m15) (`pr*` with the flag, `base*` without it) |
 
-Integrations in progress: AWS Trainium, [Alibaba T-Head PPU](https://github.com/sgl-project/sglang/issues/37519), [Cambricon MLU](https://github.com/sgl-project/sglang/pull/26898), Qualcomm QAIC, MetaX, Hygon HCU/DCU, Iluvatar CoreX, and more.
+## Versions
 
-SGLang-TorchTPU brings the SGLang serving engine to Google TPUs through PyTorch, torch_tpu, and Pallas kernels. It supports LLM and vision-language serving on TPU7x (Ironwood), including tensor and expert parallelism across hosts. SGL-JAX provides the JAX-based TPU serving path.
+| Part | Version | Source | Change against the base image |
+| --- | --- | --- | --- |
+| SGLang | `d9a90cc9f3` (this branch) on main `dc392032c2` (2026-12-11 11:04 Helsinki) | this branch | 1 commit, section "SGLang" |
+| sglang-kernel | 0.4.12 | base image | none (Python-only changes) |
+| AITER | `09497204a2` (2026-11-21 17:55 Helsinki) | base image | none |
+| TileLang | `2d63708c8a` (`0.1.12+cuda.git2d63708c`) | `/opt/tilelang` of `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261208@sha256:0e09224b661b13d3a678013a420cb1473ed01d222cde39d65c53d402269eb1e0` | replaces `7e3bbf3703`, which fails on Qwen4 |
+| FlyDSL | 0.5.0 | base image | none |
+| sgl-amd-mono | 0.1.0.dev0 | base image | none |
+| torch | 2.11.0+rocm10.0.0 | base image | none |
+| Triton, triton-kernels | 3.9.0+gitb7ddcf86, 1.0.0 | base image | none |
+| ROCm | 10.0.0 (torch build) | base image | none |
 
-See the [Cookbook](https://cookbook.sglang.io/) and platform guides for model compatibility and setup.
+## SGLang
 
-## SGL Ecosystem
+The build applies the diff `dc392032c2..d9a90cc9f3` of this branch on the SGLang tree of the base image. The base of the PR is `dc392032c2`, the SGLang commit of the nightly. That tree has 3 changed packaging files from the nightly build; the Dockerfile checks them.
 
-| Area | Projects | Purpose |
-| --- | --- | --- |
-| Diffusion | [SGLang Diffusion](https://docs.sglang.io/docs/sglang-diffusion/installation) | Built into SGLang for image, video, audio, and action generation. |
-| Audio | [SGLang Omni](https://github.com/sgl-project/sglang-omni) | Audio model serving for text-to-speech (TTS) and automatic speech recognition (ASR). |
-| Speculative Decoding | [SpecForge](https://github.com/sgl-project/SpecForge) | Train draft models for speculative decoding and deploy them with SGLang. |
-| RL and Post-Training | [Miles](https://github.com/radixark/miles), [slime](https://github.com/THUDM/slime), [AReaL](https://github.com/inclusionAI/AReaL), [Tunix](https://github.com/google/tunix), [verl](https://github.com/volcengine/verl) | Training frameworks that integrate SGLang for rollout generation. |
-| Deployment and Orchestration | [RBG](https://github.com/sgl-project/rbg), [llm-d](https://llm-d.ai/docs/dev/operations/disaggregation/sglang), [Ray Serve](https://docs.ray.io/en/latest/serve/llm/user-guides/sglang.html), [NVIDIA Dynamo](https://docs.nvidia.com/dynamo/backends/sg-lang/reference-guide) | Deploy and scale SGLang inference services with routing, load balancing, and cluster orchestration. |
-| Education | [Mini-SGLang](https://github.com/sgl-project/mini-sglang), [zero-to-sglang](https://github.com/datawhalechina/zero-to-sglang), [DeepLearning.AI course](https://www.deeplearning.ai/short-courses/efficient-inference-with-sglang-text-and-image-generation/) | Learn inference engine design and efficient text and image generation through code and hands-on courses. |
+| Commit | PR | PR head used | Change | Port | State on main (2026-12-11 15:05 Helsinki) |
+| --- | --- | --- | --- | --- | --- |
+| `d9a90cc9f3` | [sglang#57263](https://github.com/sgl-project/sglang/pull/57263) | `995f6a4147` | `qwen4_exp` in the online MXFP4 shared-expert list, and the `scheduler.py` part of [sglang#51915](https://github.com/sgl-project/sglang/pull/51915) | full | open, draft |
 
-## Development and Contributing
+The admission part of [sglang#51915](https://github.com/sgl-project/sglang/pull/51915) is on main since [sglang#56979](https://github.com/sgl-project/sglang/pull/56979), so the base image has it.
 
-Contributions are welcome, from bug fixes and documentation to model support and performance improvements.
+## Server
 
-### Development setup
+- Environment: `SGLANG_USE_AITER=1`, `SGLANG_USE_AITER_UNIFIED_ATTN=1`, `AITER_FLYDSL_FORCE=1`, `AITER_ONLINE_TUNE=0`, `SGLANG_MAMBA_SSM_DTYPE=bfloat16`, `HF_HUB_OFFLINE=1`.
+- Flags: `--tp 1`, `--attention-backend aiter`, `--max-running-requests 256`, `--disable-radix-cache`, `--context-length 262144`, `--reasoning-parser qwen4`, `--tool-call-parser qwen4`.
+- MTP arm, more flags: `--speculative-algorithm EAGLE --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4 --linear-attn-verify-backend aiter`.
+- PR arm, one more flag: `--enforce-shared-experts-fusion`.
 
-Start from the `lmsysorg/sglang:dev` Docker image, which provides development tools and most dependencies. Clone or mount your SGLang checkout inside the container, then install it in editable mode from the repository root so tests use your local Python changes:
+## Build again
 
 ```bash
-pip install -e "python"
+git clone --depth 1 --branch collector_261211_qwen_4_pr57263 https://github.com/amd-oshkarav/sglang.git && cd sglang
+docker build --network=host -t amdsiloai/sglang-private:collector_261211_qwen_4_pr57263 collector/
 ```
 
-In an activated virtual environment, you can use `uv pip install --prerelease=allow -e "python"` instead. See the [development guide](https://docs.sglang.io/docs/developer_guide/development_guide_using_docker) for container setup and testing.
+## Warnings
 
-### Contribute
-
-1. Fork the repository and create a branch for your changes. For larger changes, discuss your proposal in a [GitHub issue](https://github.com/sgl-project/sglang/issues) or on [Slack](https://slack.sglang.io/).
-2. Make your changes, run the relevant tests, and add regression coverage for fixes or new behavior. Run `pre-commit run --all-files` before submitting.
-3. Open a pull request describing the change and how you tested it. Include benchmarks or accuracy evaluations when relevant.
-
-See the [contributor guide](https://docs.sglang.io/docs/developer_guide/contribution_guide) for formatting, testing, and pull request instructions. Documentation contributors can start with the [docs guide](docs/README.md).
-
-## Community and Sponsorship
-
-SGLang is hosted by [LMSYS](https://lmsys.org/about/), a non-profit open-source organization.
-
-- **Community discussions:** Join [Slack](https://slack.sglang.io/) for technical questions and development discussions.
-- **Events:** Find meetups, workshops, and office hours on [SGLang Events](https://www.sglang.io/events).
-- **Updates:** Follow [X](https://x.com/lmsysorg) and [LinkedIn](https://www.linkedin.com/company/sgl-project/) for project updates, and the [LMSYS Blog](https://lmsys.org/blog/) for release announcements and technical articles.
-- **Project resources:** Explore the [documentation](https://docs.sglang.io/), [Cookbook](https://cookbook.sglang.io/), [roadmap](https://roadmap.sglang.io/), [release notes](https://github.com/sgl-project/sglang/releases), [issue tracker](https://github.com/sgl-project/sglang/issues), and [contributor guide](https://docs.sglang.io/docs/developer_guide/contribution_guide).
-- **Contact Us:** For enterprise adoption and deployment, technical consulting, sponsorship, or partnership inquiries, please contact [sglang@lmsys.org](mailto:sglang@lmsys.org).
-- **Contributor sponsorship:** Long-term active SGLang contributors are eligible for coding agent sponsorship, including Cursor, Claude Code, or OpenAI Codex. To apply, email [sglang@lmsys.org](mailto:sglang@lmsys.org) with links to your key commits or pull requests.
-
-## Trusted by Industry and Research
-
-SGLang serves production workloads across AI labs, cloud platforms, enterprises, and universities.
-
-<img src="assets/adoption.png" alt="Organizations adopting SGLang" width="800">
-
-## Acknowledgment
-We learned the design and reused code from the following projects: [Guidance](https://github.com/guidance-ai/guidance), [vLLM](https://github.com/vllm-project/vllm), [LightLLM](https://github.com/ModelTC/lightllm), [FlashInfer](https://github.com/flashinfer-ai/flashinfer), [Outlines](https://github.com/outlines-dev/outlines), and [LMQL](https://github.com/eth-sri/lmql).
+- The image is a layer on a nightly image. A new nightly moves SGLang, AITER and the packaging files, and the Dockerfile then stops at its checks.
+- `pip_freeze.txt` shows `sglang==1.0.0.dev20261211+gdc392032c2`: the editable install keeps the version string of the base. The commit is in `/etc/sglang-build/manifest.txt` of the image.
+- `pip_freeze.txt` shows `tilelang==0.1.14+cuda.git7e3bbf37`: the package metadata of the base stays. Python imports `/opt/tilelang` at `2d63708c8a`. The Dockerfile checks the import path and `tilelang.__version__`.
+- huggingface_hub 1.33.0 needs the tree cache (`trees/`) of the model revision for an offline start with a commit hash. Download the model with this huggingface_hub, or run one online `snapshot_download` in the image.
+- Each server start builds the Rust radix tree with `cargo` (from the base image). The build needs access to crates.io.
