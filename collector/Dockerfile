@@ -28,7 +28,7 @@ RUN set -eux; \
     git submodule sync --recursive; \
     git submodule update --init --recursive --depth=1 || git submodule update --init --recursive; \
     git apply /tmp/tilelang_pyproject.diff || echo "pyproject edit of the base does not apply: metadata only, not needed by the editable install"; \
-    ninja -C build -j "$(nproc)"; \
+    ninja -C build -j 32; \
     python3 -c "import tilelang; v = tilelang.__version__; print(v); assert '${TILELANG_COMMIT}'[:8] in v, v"; \
     python3 /sgl-workspace/tilelang_qsa_compile_check.py; \
     rm -rf /root/.tilelang; \
